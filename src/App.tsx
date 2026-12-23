@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AdminScreen } from './components/AdminScreen';
 import { DecorateScreen } from './components/DecorateScreen';
 import { FriendScreen } from './components/FriendScreen';
 import { GiftScreen } from './components/GiftScreen';
@@ -17,7 +18,7 @@ import type {
   TreeStyleId,
 } from './types';
 
-type CreatorStep = 'decorate' | 'gift' | 'share' | 'inbox';
+type CreatorStep = 'decorate' | 'gift' | 'share' | 'inbox' | 'admin';
 
 const INBOX_SESSION_KEY = 'ctg_inbox_session_v1';
 
@@ -39,6 +40,7 @@ function extractRouteFromLocation(): {
   friendLinkCode: string | null;
   recipientFromUrl: string | null;
   openInbox: boolean;
+  openAdmin: boolean;
 } {
   const path = window.location.pathname;
   const giftMatch = path.match(/^\/g\/([^/]+)\/?$/);
@@ -47,6 +49,7 @@ function extractRouteFromLocation(): {
       friendLinkCode: decodeURIComponent(giftMatch[1]),
       recipientFromUrl: null,
       openInbox: false,
+      openAdmin: false,
     };
   }
   const userMatch = path.match(/^\/u\/([^/]+)\/?$/);
@@ -55,16 +58,25 @@ function extractRouteFromLocation(): {
       friendLinkCode: null,
       recipientFromUrl: normalizeUsername(decodeURIComponent(userMatch[1])),
       openInbox: false,
+      openAdmin: false,
     };
   }
   if (/^\/inbox\/?$/.test(path)) {
-    return { friendLinkCode: null, recipientFromUrl: null, openInbox: true };
+    return { friendLinkCode: null, recipientFromUrl: null, openInbox: true, openAdmin: false };
+  }
+  if (/^\/admin\/?$/.test(path)) {
+    return { friendLinkCode: null, recipientFromUrl: null, openInbox: false, openAdmin: true };
   }
 
   const params = new URLSearchParams(window.location.search);
   const queryGift = params.get('gift');
   if (queryGift) {
-    return { friendLinkCode: queryGift.trim(), recipientFromUrl: null, openInbox: false };
+    return {
+      friendLinkCode: queryGift.trim(),
+      recipientFromUrl: null,
+      openInbox: false,
+      openAdmin: false,
+    };
   }
   const queryTo = params.get('to');
   if (queryTo) {
@@ -72,9 +84,13 @@ function extractRouteFromLocation(): {
       friendLinkCode: null,
       recipientFromUrl: normalizeUsername(queryTo),
       openInbox: false,
+      openAdmin: false,
     };
   }
-  return { friendLinkCode: null, recipientFromUrl: null, openInbox: false };
+  if (params.get('admin') === '1') {
+    return { friendLinkCode: null, recipientFromUrl: null, openInbox: false, openAdmin: true };
+  }
+  return { friendLinkCode: null, recipientFromUrl: null, openInbox: false, openAdmin: false };
 }
 
 export function App() {
@@ -82,7 +98,9 @@ export function App() {
   const [friendLinkCode, setFriendLinkCode] = useState<string | null>(initialRoute.friendLinkCode);
   const [openedFromInbox, setOpenedFromInbox] = useState(false);
 
-  const [step, setStep] = useState<CreatorStep>(initialRoute.openInbox ? 'inbox' : 'decorate');
+  const [step, setStep] = useState<CreatorStep>(
+    initialRoute.openAdmin ? 'admin' : initialRoute.openInbox ? 'inbox' : 'decorate'
+  );
   const [inboxAuth, setInboxAuth] = useState<ActiveInboxAuth | null>(() => loadSavedInboxSession());
 
   const handleInboxAuthChange = useCallback((next: ActiveInboxAuth | null) => {
@@ -117,7 +135,9 @@ export function App() {
       if (route.recipientFromUrl) {
         setRecipientUsername(route.recipientFromUrl);
       }
-      if (route.openInbox) {
+      if (route.openAdmin) {
+        setStep('admin');
+      } else if (route.openInbox) {
         setStep('inbox');
       }
     };
@@ -216,6 +236,8 @@ export function App() {
           onMakeOwnTree={resetForNewTree}
           onBackToInbox={openedFromInbox ? handleBackToInbox : undefined}
         />
+      ) : step === 'admin' ? (
+        <AdminScreen onBackHome={resetForNewTree} />
       ) : step === 'inbox' ? (
         <InboxScreen
           auth={inboxAuth}
