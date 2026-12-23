@@ -350,7 +350,7 @@ export async function generateStoryCard(
     ctx.font = '600 36px "Fraunces", Georgia, serif';
     ctx.textAlign = 'center';
     ctx.fillText(
-      'Open the gift to read my secret wish & photo ✨',
+      'Open the gift to read the secret wish & photo ✨',
       STORY_CARD_WIDTH / 2,
       frameY + frameH + 110
     );

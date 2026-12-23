@@ -1,4 +1,4 @@
-import { Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import { Share2, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import { EXPIRY_DISPLAY_TEXT } from '../lib/security';
 
 interface GiftRevealModalProps {
@@ -7,6 +7,7 @@ interface GiftRevealModalProps {
   photoUrl: string | null;
   musicPlaying?: boolean;
   onToggleMusic?: () => void;
+  onShareToStatus?: () => void;
   onClose: () => void;
 }
 
@@ -16,6 +17,7 @@ export function GiftRevealModal({
   photoUrl,
   musicPlaying = false,
   onToggleMusic,
+  onShareToStatus,
   onClose,
 }: GiftRevealModalProps) {
   return (
@@ -64,6 +66,18 @@ export function GiftRevealModal({
         <p className="gift-card-retention">
           Saved until {EXPIRY_DISPLAY_TEXT}
         </p>
+
+        {onShareToStatus && (
+          <button
+            type="button"
+            className="primary-btn"
+            style={{ width: '100%', marginBottom: 10 }}
+            onClick={onShareToStatus}
+          >
+            <Share2 size={17} />
+            <span>Share to Social Status</span>
+          </button>
+        )}
 
         <button type="button" className="secondary-btn" onClick={onClose}>
           Admire the tree
