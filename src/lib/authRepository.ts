@@ -24,6 +24,9 @@ function describeSupabaseRpcError(
   fallback: string
 ): string {
   const msg = (error.message || '').toLowerCase();
+  if (msg.includes('too many failed attempts')) {
+    return 'Too many failed attempts. Please wait 5 minutes and try again.';
+  }
   if (error.code === 'PGRST202' || msg.includes('could not find the function')) {
     return 'Database setup is incomplete (missing account functions). Run supabase/schema.sql in your Supabase SQL Editor.';
   }
