@@ -1,0 +1,250 @@
+import { useCallback, useEffect, useState } from 'react';
+import { DecorateScreen } from './components/DecorateScreen';
+import { FriendScreen } from './components/FriendScreen';
+import { GiftScreen } from './components/GiftScreen';
+import { InboxScreen } from './components/InboxScreen';
+import { PreviewShareScreen } from './components/PreviewShareScreen';
+import { normalizeUsername } from './lib/authRepository';
+import { addDecorationToList, createVintageStarterDecorations } from './lib/treeGeometry';
+import { MAX_DECORATIONS } from './lib/security';
+import type {
+  ActiveInboxAuth,
+  DecorationItem,
+  DecorationVariant,
+  GiftBoxStyleId,
+  GiftTreeRecord,
+  ProcessedPhoto,
+  TreeStyleId,
+} from './types';
+
+type CreatorStep = 'decorate' | 'gift' | 'share' | 'inbox';
+
+function extractRouteFromLocation(): {
+  friendLinkCode: string | null;
+  recipientFromUrl: string | null;
+  openInbox: boolean;
+} {
+  const path = window.location.pathname;
+  const giftMatch = path.match(/^\/g\/([^/]+)\/?$/);
+  if (giftMatch?.[1]) {
+    return {
+      friendLinkCode: decodeURIComponent(giftMatch[1]),
+      recipientFromUrl: null,
+      openInbox: false,
+    };
+  }
+  const userMatch = path.match(/^\/u\/([^/]+)\/?$/);
+  if (userMatch?.[1]) {
+    return {
+      friendLinkCode: null,
+      recipientFromUrl: normalizeUsername(decodeURIComponent(userMatch[1])),
+      openInbox: false,
+    };
+  }
+  if (/^\/inbox\/?$/.test(path)) {
+    return { friendLinkCode: null, recipientFromUrl: null, openInbox: true };
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const queryGift = params.get('gift');
+  if (queryGift) {
+    return { friendLinkCode: queryGift.trim(), recipientFromUrl: null, openInbox: false };
+  }
+  const queryTo = params.get('to');
+  if (queryTo) {
+    return {
+      friendLinkCode: null,
+      recipientFromUrl: normalizeUsername(queryTo),
+      openInbox: false,
+    };
+  }
+  return { friendLinkCode: null, recipientFromUrl: null, openInbox: false };
+}
+
+export function App() {
+  const [initialRoute] = useState(() => extractRouteFromLocation());
+  const [friendLinkCode, setFriendLinkCode] = useState<string | null>(initialRoute.friendLinkCode);
+  const [openedFromInbox, setOpenedFromInbox] = useState(false);
+
+  const [step, setStep] = useState<CreatorStep>(initialRoute.openInbox ? 'inbox' : 'decorate');
+  const [inboxAuth, setInboxAuth] = useState<ActiveInboxAuth | null>(null);
+
+  const [treeStyle, setTreeStyle] = useState<TreeStyleId>('classic-pine');
+  const [decorations, setDecorations] = useState<DecorationItem[]>([]);
+  const [undoStack, setUndoStack] = useState<DecorationItem[][]>([]);
+  const [activeDecoration, setActiveDecoration] = useState<DecorationVariant>('velvet-bow');
+
+  const [boxStyle, setBoxStyle] = useState<GiftBoxStyleId>('kraft-berry');
+  const [senderName, setSenderName] = useState('');
+  const [recipientUsername, setRecipientUsername] = useState(initialRoute.recipientFromUrl || '');
+  const [wish, setWish] = useState('');
+  const [photo, setPhoto] = useState<ProcessedPhoto | null>(null);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const route = extractRouteFromLocation();
+      setFriendLinkCode(route.friendLinkCode);
+      setOpenedFromInbox(false);
+      if (route.recipientFromUrl) {
+        setRecipientUsername(route.recipientFromUrl);
+      }
+      if (route.openInbox) {
+        setStep('inbox');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const pushDecorations = useCallback((next: DecorationItem[]) => {
+    setDecorations((prev) => {
+      setUndoStack((stack) => [...stack.slice(-29), prev]);
+      return next;
+    });
+  }, []);
+
+  const handleAddDecoration = useCallback(
+    (item: DecorationItem) => {
+      if (decorations.length >= MAX_DECORATIONS) return;
+      const next = addDecorationToList(decorations, item);
+      pushDecorations(next);
+    },
+    [decorations, pushDecorations]
+  );
+
+  const handleRemoveDecoration = useCallback(
+    (id: string) => {
+      const next = decorations.filter((item) => item.id !== id);
+      if (next.length !== decorations.length) {
+        pushDecorations(next);
+      }
+    },
+    [decorations, pushDecorations]
+  );
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((stack) => {
+      if (stack.length === 0) return stack;
+      const previous = stack[stack.length - 1];
+      setDecorations(previous);
+      return stack.slice(0, -1);
+    });
+  }, []);
+
+  const handleClearDecorations = useCallback(() => {
+    if (decorations.length === 0) return;
+    pushDecorations([]);
+  }, [decorations.length, pushDecorations]);
+
+  const handleApplyPreset = useCallback(() => {
+    pushDecorations(createVintageStarterDecorations());
+  }, [pushDecorations]);
+
+  const handleOpenInbox = useCallback(() => {
+    setFriendLinkCode(null);
+    setOpenedFromInbox(false);
+    setStep('inbox');
+  }, []);
+
+  const handleOpenInboxGift = useCallback((gift: GiftTreeRecord) => {
+    setOpenedFromInbox(true);
+    setFriendLinkCode(gift.linkCode);
+  }, []);
+
+  const handleBackToInbox = useCallback(() => {
+    setFriendLinkCode(null);
+    setOpenedFromInbox(false);
+    setStep('inbox');
+  }, []);
+
+  const resetForNewTree = useCallback(() => {
+    if (photo?.previewUrl) {
+      URL.revokeObjectURL(photo.previewUrl);
+    }
+    setTreeStyle('classic-pine');
+    setDecorations([]);
+    setUndoStack([]);
+    setActiveDecoration('velvet-bow');
+    setBoxStyle('kraft-berry');
+    setSenderName('');
+    setRecipientUsername('');
+    setWish('');
+    setPhoto(null);
+    setOpenedFromInbox(false);
+    setStep('decorate');
+
+    if (window.location.pathname !== '/' || window.location.search) {
+      window.history.pushState({}, '', '/');
+    }
+    setFriendLinkCode(null);
+  }, [photo]);
+
+  return (
+    <main className="app-shell">
+      {friendLinkCode ? (
+        <FriendScreen
+          linkCode={friendLinkCode}
+          onMakeOwnTree={resetForNewTree}
+          onBackToInbox={openedFromInbox ? handleBackToInbox : undefined}
+        />
+      ) : step === 'inbox' ? (
+        <InboxScreen
+          auth={inboxAuth}
+          onAuthChange={setInboxAuth}
+          onOpenGift={handleOpenInboxGift}
+          onBackToDecorate={() => setStep('decorate')}
+        />
+      ) : step === 'decorate' ? (
+        <DecorateScreen
+          treeStyle={treeStyle}
+          decorations={decorations}
+          boxStyle={boxStyle}
+          activeDecoration={activeDecoration}
+          canUndo={undoStack.length > 0}
+          onChangeTreeStyle={setTreeStyle}
+          onSelectDecoration={setActiveDecoration}
+          onAddDecoration={handleAddDecoration}
+          onRemoveDecoration={handleRemoveDecoration}
+          onUndo={handleUndo}
+          onClear={handleClearDecorations}
+          onApplyPreset={handleApplyPreset}
+          onOpenInbox={handleOpenInbox}
+          recipientUsername={recipientUsername || null}
+          inboxUsername={inboxAuth?.username ?? null}
+          onNext={() => setStep('gift')}
+        />
+      ) : step === 'gift' ? (
+        <GiftScreen
+          boxStyle={boxStyle}
+          senderName={senderName}
+          recipientUsername={recipientUsername}
+          wish={wish}
+          photo={photo}
+          onChangeBoxStyle={setBoxStyle}
+          onChangeSenderName={setSenderName}
+          onChangeRecipientUsername={setRecipientUsername}
+          onChangeWish={setWish}
+          onChangePhoto={setPhoto}
+          onBack={() => setStep('decorate')}
+          onNext={() => setStep('share')}
+        />
+      ) : (
+        <PreviewShareScreen
+          draft={{
+            treeStyle,
+            decorations,
+            boxStyle,
+            senderName,
+            recipientUsername: recipientUsername.trim() || null,
+            wish,
+          }}
+          photo={photo}
+          onBack={() => setStep('gift')}
+          onMakeAnother={resetForNewTree}
+        />
+      )}
+    </main>
+  );
+}
+
+export default App;
