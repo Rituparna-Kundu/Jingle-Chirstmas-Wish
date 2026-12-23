@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { Download, Facebook, Instagram, Share2, Sparkles } from 'lucide-react';
 import {
   canShareFiles,
-  formatShareMessage,
 } from '../lib/shareLinks';
 import {
   generateStoryCard,
@@ -139,18 +138,14 @@ export function SocialStatusShareCard({
     if (!card) return;
 
     const didCopy = await copyTextSilently(shareUrl);
-    const message = formatShareMessage(
-      senderName,
-      shareUrl,
-      includeWishOnCard ? wish : undefined
-    );
 
     if (supportsFileShare) {
       try {
+        // Share image-only so mobile OS share sheets surface Instagram Stories,
+        // Facebook Stories, and WhatsApp Status instead of text-only targets.
         await navigator.share({
           files: [card.file],
           title: `A Christmas tree from ${senderName}`,
-          text: message,
         });
         setShareTip(
           platform === 'instagram'
@@ -164,17 +159,20 @@ export function SocialStatusShareCard({
               : 'Image shared! Paste the link in your Status caption if you want.'
         );
         return;
-      } catch {
-        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        // Fall through to download fallback if the browser/OS rejected file sharing
       }
     }
 
     downloadCardFile(card);
     setShareTip(
       platform === 'instagram'
-        ? `Story image saved${didCopy ? ' & link copied' : ''}! Upload it to Instagram Story and paste the link into the Link sticker.`
+        ? `Story image saved${didCopy ? ' & link copied' : ''}! Open Instagram Story, pick this image, and paste the link into the Link sticker.`
         : platform === 'facebook'
-          ? `Story image saved${didCopy ? ' & link copied' : ''}! Upload it to Facebook Story and paste the link.`
+          ? `Story image saved${didCopy ? ' & link copied' : ''}! Open Facebook Story, pick this image, and paste the link.`
           : `Status image saved${didCopy ? ' & link copied' : ''}! Post it to WhatsApp Status and paste the link in your caption.`
     );
   };
