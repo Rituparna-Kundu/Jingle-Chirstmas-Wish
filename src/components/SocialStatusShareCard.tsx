@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react';
-import { Download, Facebook, Instagram, Share2, Sparkles } from 'lucide-react';
+import { Download, ExternalLink, Facebook, Instagram, Share2, Sparkles } from 'lucide-react';
 import {
   canShareFiles,
 } from '../lib/shareLinks';
@@ -33,6 +33,7 @@ export function SocialStatusShareCard({
   const [cardBusy, setCardBusy] = useState(false);
   const [cardError, setCardError] = useState<string | null>(null);
   const [shareTip, setShareTip] = useState<string | null>(null);
+  const [quickOpen, setQuickOpen] = useState<{ label: string; url: string } | null>(null);
 
   const supportsFileShare = canShareFiles();
 
@@ -106,6 +107,18 @@ export function SocialStatusShareCard({
     }
   };
 
+  const copyImageSilently = async (blob: Blob): Promise<boolean> => {
+    if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+      return false;
+    }
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const downloadCardFile = (card: GeneratedStoryCard) => {
     const a = document.createElement('a');
     a.href = card.previewUrl;
@@ -137,7 +150,8 @@ export function SocialStatusShareCard({
     const card = await ensureCard();
     if (!card) return;
 
-    const didCopy = await copyTextSilently(shareUrl);
+    setQuickOpen(null);
+    const didCopyLink = await copyTextSilently(shareUrl);
 
     if (supportsFileShare) {
       try {
@@ -149,11 +163,11 @@ export function SocialStatusShareCard({
         });
         setShareTip(
           platform === 'instagram'
-            ? didCopy
+            ? didCopyLink
               ? 'Link copied — paste it into Instagram Story’s Link sticker!'
               : 'Tip: add the gift link using Instagram Story’s Link sticker.'
             : platform === 'facebook'
-              ? didCopy
+              ? didCopyLink
                 ? 'Image shared! Paste the copied link into your Facebook Story if you want.'
                 : 'Image shared to Facebook Story!'
               : 'Image shared! Paste the link in your Status caption if you want.'
@@ -163,23 +177,35 @@ export function SocialStatusShareCard({
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
         }
-        // Fall through to download fallback if the browser/OS rejected file sharing
+        // Fall through to download + clipboard fallback if the browser/OS rejected file sharing
       }
     }
 
+    const didCopyImage = await copyImageSilently(card.blob);
     downloadCardFile(card);
-    setShareTip(
-      platform === 'instagram'
-        ? `Story image saved${didCopy ? ' & link copied' : ''}! Open Instagram Story, pick this image, and paste the link into the Link sticker.`
-        : platform === 'facebook'
-          ? `Story image saved${didCopy ? ' & link copied' : ''}! Open Facebook Story, pick this image, and paste the link.`
-          : `Status image saved${didCopy ? ' & link copied' : ''}! Post it to WhatsApp Status and paste the link in your caption.`
-    );
+
+    if (platform === 'instagram') {
+      setQuickOpen({ label: 'Open Instagram', url: 'https://www.instagram.com/' });
+      setShareTip(
+        `Story image saved${didCopyImage ? ' & copied to clipboard' : ''}${didCopyLink ? ' (link copied too)' : ''}! Upload it to Instagram Story and add the link sticker.`
+      );
+    } else if (platform === 'facebook') {
+      setQuickOpen({ label: 'Open Facebook', url: 'https://www.facebook.com/' });
+      setShareTip(
+        `Story image saved${didCopyImage ? ' & copied to clipboard' : ''}${didCopyLink ? ' (link copied too)' : ''}! Upload or paste it into your Facebook Story.`
+      );
+    } else {
+      setQuickOpen({ label: 'Open WhatsApp', url: 'https://web.whatsapp.com/' });
+      setShareTip(
+        `Status image saved${didCopyImage ? ' & copied to clipboard' : ''}${didCopyLink ? ' (link copied too)' : ''}! Post it to WhatsApp Status.`
+      );
+    }
   };
 
   const handleDownloadOnly = async () => {
     const card = await ensureCard();
     if (!card) return;
+    setQuickOpen(null);
     downloadCardFile(card);
     setShareTip('Saved 9:16 image — ready for WhatsApp Status, Instagram Stories, or Facebook!');
   };
@@ -262,9 +288,26 @@ export function SocialStatusShareCard({
       </button>
 
       {shareTip && (
-        <p className="share-tip" role="status">
-          {shareTip}
-        </p>
+        <div className="share-tip" role="status">
+          <p style={{ margin: 0 }}>{shareTip}</p>
+          {quickOpen && (
+            <a
+              href={quickOpen.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ghost-link-btn"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                marginTop: 6,
+              }}
+            >
+              <span>{quickOpen.label}</span>
+              <ExternalLink size={14} aria-hidden="true" />
+            </a>
+          )}
+        </div>
       )}
       {cardError && (
         <p className="inline-error" role="alert">
