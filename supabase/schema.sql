@@ -129,10 +129,10 @@ returns table (
 )
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
-  v_user text := lower(trim(p_username));
+  v_user text := regexp_replace(lower(trim(coalesce(p_username, ''))), '^@+', '');
 begin
   if v_user !~ '^[a-z0-9._-]{3,24}$' then
     raise exception 'Invalid username';
@@ -164,10 +164,10 @@ returns table (
 )
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
-  v_user text := lower(trim(p_username));
+  v_user text := regexp_replace(lower(trim(coalesce(p_username, ''))), '^@+', '');
 begin
   if v_user !~ '^[a-z0-9._-]{3,24}$' or p_password is null or char_length(p_password) <> 4 then
     return;
@@ -203,11 +203,15 @@ returns table (
 )
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
-  v_user text := lower(trim(p_username));
+  v_user text := regexp_replace(lower(trim(coalesce(p_username, ''))), '^@+', '');
 begin
+  if v_user !~ '^[a-z0-9._-]{3,24}$' or p_password is null or char_length(p_password) <> 4 then
+    return;
+  end if;
+
   if not exists (
     select 1
     from public.wish_accounts a
@@ -271,6 +275,9 @@ create policy "Allow anonymous photo upload"
     bucket_id = 'gift-photos'
     and name ~ '^[0-9a-f-]{36}\.(jpg|jpeg|png|webp|gif)$'
   );
+
+-- Refresh PostgREST schema cache so new/updated RPC functions are immediately available
+notify pgrst, 'reload schema';
 
 -- ============================================================================
 -- Scheduled Cleanup After 31 January 2027

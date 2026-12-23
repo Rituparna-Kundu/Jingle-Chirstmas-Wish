@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { normalizeUsername, validateUsername } from './authRepository';
+import { isSupabaseConfigured, normalizeUsername, validateUsername } from './authRepository';
 import {
   EXPIRY_DATE_ISO,
   MAX_DECORATIONS,
@@ -21,9 +21,7 @@ const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | unde
 
 let cachedClient: SupabaseClient | null = null;
 
-export function isSupabaseConfigured(): boolean {
-  return Boolean(supabaseUrl && supabaseAnonKey);
-}
+export { isSupabaseConfigured };
 
 function getSupabase(): SupabaseClient | null {
   if (!isSupabaseConfigured()) return null;
@@ -156,6 +154,19 @@ export async function saveGiftTree(
   });
 
   if (insertError) {
+    console.error('[giftRepository] gift_trees insert failed:', insertError);
+    const msg = (insertError.message || '').toLowerCase();
+    if (
+      insertError.code === 'PGRST204' ||
+      insertError.code === '42703' ||
+      insertError.code === '42P01' ||
+      msg.includes('recipient_username') ||
+      msg.includes('does not exist')
+    ) {
+      throw new Error(
+        'Database setup is incomplete. Re-run supabase/schema.sql in your Supabase SQL Editor and retry.'
+      );
+    }
     throw new Error('Could not save your gift right now. Your tree is still here — please retry.');
   }
 

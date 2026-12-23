@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg-deep: #100b08;
   --bg-surface: #1b130e;
   --bg-card: #241913;
@@ -654,6 +655,15 @@ body {
 .text-area:focus,
 .share-url-input:focus {
   border-color: var(--gold);
+}
+
+.text-input:-webkit-autofill,
+.text-input:-webkit-autofill:hover,
+.text-input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #16100c inset;
+  -webkit-text-fill-color: var(--text-main);
+  caret-color: var(--text-main);
+  transition: background-color 9999s ease-in-out 0s;
 }
 
 .box-grid {

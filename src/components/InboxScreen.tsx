@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   Gift,
+  Globe,
   LogOut,
   MessageCircle,
   RefreshCw,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   fetchReceivedWishes,
+  isSupabaseConfigured,
   normalizeUsername,
   registerAccount,
   signInAccount,
@@ -63,6 +65,7 @@ export function InboxScreen({
   const [loadingWishes, setLoadingWishes] = useState(false);
   const [wishesError, setWishesError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const supabaseReady = isSupabaseConfigured();
 
   const loadWishes = useCallback(async (creds: ActiveInboxAuth) => {
     setLoadingWishes(true);
@@ -133,6 +136,7 @@ export function InboxScreen({
     setUsernameInput('');
     setPasswordInput('');
     setWishes([]);
+    setWishesError(null);
     setAuthError(null);
   };
 
@@ -187,11 +191,15 @@ export function InboxScreen({
               <span className="prefixed-input__at" aria-hidden="true">@</span>
               <input
                 id="auth-username"
+                name="username"
                 type="text"
                 autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 className="text-input prefixed-input__field"
                 placeholder="e.g., maya"
-                maxLength={24}
+                maxLength={25}
                 value={usernameInput}
                 onChange={(e) => {
                   setUsernameInput(e.target.value);
@@ -211,8 +219,12 @@ export function InboxScreen({
             <div className="password-wrap">
               <input
                 id="auth-password"
+                name="password"
                 type={showPassword ? 'text' : 'password'}
                 autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 className="text-input password-input"
                 placeholder="••••"
                 maxLength={4}
@@ -241,6 +253,17 @@ export function InboxScreen({
                 : 'Sign in with your username and 4-character password to view all Christmas wishes sent to you.'}
             </p>
           </div>
+
+          {!supabaseReady && (
+            <div className="mode-pill">
+              <Globe size={14} aria-hidden="true" />
+              <span>
+                Local browser mode active — accounts and wishes stay only on this device until
+                Supabase env keys (<code>VITE_SUPABASE_URL</code> and{' '}
+                <code>VITE_SUPABASE_ANON_KEY</code>) are configured.
+              </span>
+            </div>
+          )}
 
           {authError && (
             <p className="inline-error inline-error--banner" role="alert">
@@ -324,13 +347,28 @@ export function InboxScreen({
           </button>
         </div>
 
+        {!supabaseReady && (
+          <div className="mode-pill">
+            <Globe size={14} aria-hidden="true" />
+            <span>
+              Local browser mode — wishes sent from friends&apos; phones won&apos;t appear here
+              until Supabase is configured on this deployment.
+            </span>
+          </div>
+        )}
+
         {wishesError && (
           <div className="error-card" role="alert">
             <p>{wishesError}</p>
           </div>
         )}
 
-        {!loadingWishes && wishes.length === 0 && !wishesError ? (
+        {loadingWishes && wishes.length === 0 ? (
+          <div className="empty-state-card">
+            <RefreshCw size={28} className="empty-state-icon" />
+            <p className="empty-state-text">Loading your wishes…</p>
+          </div>
+        ) : !loadingWishes && wishes.length === 0 && !wishesError ? (
           <div className="empty-state-card">
             <Gift size={32} className="empty-state-icon" />
             <p className="empty-state-text">

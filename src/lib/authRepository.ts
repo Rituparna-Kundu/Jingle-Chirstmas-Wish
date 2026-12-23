@@ -15,8 +15,25 @@ const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | unde
 
 let cachedClient: SupabaseClient | null = null;
 
-function isSupabaseConfigured(): boolean {
+export function isSupabaseConfigured(): boolean {
   return Boolean(supabaseUrl && supabaseAnonKey);
+}
+
+function describeSupabaseRpcError(
+  error: { code?: string; message?: string },
+  fallback: string
+): string {
+  const msg = (error.message || '').toLowerCase();
+  if (error.code === 'PGRST202' || msg.includes('could not find the function')) {
+    return 'Database setup is incomplete (missing account functions). Run supabase/schema.sql in your Supabase SQL Editor.';
+  }
+  if (msg.includes('crypt') || msg.includes('gen_salt') || msg.includes('pgcrypto')) {
+    return 'Database setup needs pgcrypto in the function search_path. Re-run the updated supabase/schema.sql in Supabase SQL Editor.';
+  }
+  if (msg.includes('relation') && msg.includes('does not exist')) {
+    return 'Database tables are missing. Run supabase/schema.sql in your Supabase SQL Editor.';
+  }
+  return fallback;
 }
 
 function getSupabase(): SupabaseClient | null {
@@ -195,10 +212,13 @@ export async function registerAccount(
   });
 
   if (error) {
+    console.error('[authRepository] register_wish_account failed:', error);
     if (error.message?.toLowerCase().includes('already taken')) {
       throw new Error(`@${username} is already registered. Please sign in instead.`);
     }
-    throw new Error('Could not create your account right now. Please try again.');
+    throw new Error(
+      describeSupabaseRpcError(error, 'Could not create your account right now. Please try again.')
+    );
   }
 
   const row = Array.isArray(data) ? data[0] : data;
@@ -231,12 +251,14 @@ export async function signInAccount(
     const record = accounts[username];
     if (!record) {
       recordFailedLoginAttempt();
-      throw new Error('Wrong username or 4-character password.');
+      throw new Error(
+        `No account for @${username} found in this browser. Tap "Create Account" here, or connect Supabase so accounts sync across devices.`
+      );
     }
     const candidateHash = await hashPassword(password, record.saltHex);
     if (candidateHash !== record.hashHex) {
       recordFailedLoginAttempt();
-      throw new Error('Wrong username or 4-character password.');
+      throw new Error('Wrong 4-character password.');
     }
     clearFailedLoginAttempts();
     return { username: record.username, createdAt: record.createdAt };
@@ -248,7 +270,13 @@ export async function signInAccount(
   });
 
   if (error) {
-    throw new Error('Could not sign in right now. Please check your connection and try again.');
+    console.error('[authRepository] verify_wish_account failed:', error);
+    throw new Error(
+      describeSupabaseRpcError(
+        error,
+        'Could not sign in right now. Please check your connection and try again.'
+      )
+    );
   }
 
   const row = Array.isArray(data) ? data[0] : data;
@@ -272,8 +300,16 @@ export async function fetchReceivedWishes(
   const client = getSupabase();
 
   if (!client) {
-    // Re-verify password hash locally before reading any wishes
-    await signInAccount(username, password);
+    // Re-verify password hash locally before reading any wishes (without affecting rate-limit state)
+    const accounts = loadLocalAccounts();
+    const record = accounts[username];
+    if (!record) {
+      throw new Error(`No account for @${username} found in this browser.`);
+    }
+    const candidateHash = await hashPassword(password, record.saltHex);
+    if (candidateHash !== record.hashHex) {
+      throw new Error('Wrong 4-character password.');
+    }
 
     const results: GiftTreeRecord[] = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -301,7 +337,10 @@ export async function fetchReceivedWishes(
   });
 
   if (error) {
-    throw new Error('Could not load your wishes right now. Please try again.');
+    console.error('[authRepository] get_received_wishes failed:', error);
+    throw new Error(
+      describeSupabaseRpcError(error, 'Could not load your wishes right now. Please try again.')
+    );
   }
 
   const rows = Array.isArray(data) ? data : [];

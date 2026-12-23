@@ -21,7 +21,10 @@ import {
   formatShortDisplayUrl,
 } from '../shareLinks';
 import {
+  fetchReceivedWishes,
   normalizeUsername,
+  registerAccount,
+  signInAccount,
   validateFourCharPassword,
   validateUsername,
 } from '../authRepository';
@@ -174,5 +177,68 @@ describe('authRepository validators', () => {
     expect(validateFourCharPassword('123')).toContain('exactly 4');
     expect(validateFourCharPassword('12345')).toContain('exactly 4');
     expect(validateFourCharPassword('12 4')).toContain('spaces');
+  });
+
+  it('registers, signs in, reports clear local errors, and fetches wishes in local mode', async () => {
+    const store = new Map<string, string>();
+    const prevStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        get length() {
+          return store.size;
+        },
+        key: (index: number) => Array.from(store.keys())[index] ?? null,
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, val: string) => {
+          store.set(key, val);
+        },
+        removeItem: (key: string) => {
+          store.delete(key);
+        },
+        clear: () => {
+          store.clear();
+        },
+      },
+    });
+
+    try {
+      await expect(signInAccount('ritu.parna', '2026')).rejects.toThrow(/No account for @ritu\.parna/);
+
+      const account = await registerAccount('@Ritu.Parna', '2026');
+      expect(account.username).toBe('ritu.parna');
+
+      await expect(signInAccount('ritu.parna', '9999')).rejects.toThrow(/Wrong 4-character password/);
+
+      const signedIn = await signInAccount('ritu.parna', '2026');
+      expect(signedIn.username).toBe('ritu.parna');
+
+      store.set(
+        'ctg_gift_AbCdEfGhIjKlMnOpQrStUv',
+        JSON.stringify({
+          linkCode: 'AbCdEfGhIjKlMnOpQrStUv',
+          senderName: 'Maya',
+          recipientUsername: 'Ritu.Parna',
+          treeStyle: 'classic-pine',
+          decorations: [],
+          boxStyle: 'kraft-berry',
+          wish: 'Merry Christmas!',
+          photoPath: null,
+          photoUrl: null,
+          createdAt: '2026-12-23T06:00:00Z',
+          expiresAt: EXPIRY_DATE_ISO,
+        })
+      );
+
+      const wishes = await fetchReceivedWishes('ritu.parna', '2026');
+      expect(wishes).toHaveLength(1);
+      expect(wishes[0].senderName).toBe('Maya');
+      expect(wishes[0].wish).toBe('Merry Christmas!');
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: prevStorage,
+      });
+    }
   });
 });

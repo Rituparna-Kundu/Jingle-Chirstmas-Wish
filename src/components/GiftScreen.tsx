@@ -146,9 +146,12 @@ export function GiftScreen({
             <input
               id="recipient-username"
               type="text"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               className="text-input prefixed-input__field"
               placeholder="e.g., maya (delivers to their inbox)"
-              maxLength={24}
+              maxLength={25}
               value={recipientUsername}
               onChange={(e) => {
                 onChangeRecipientUsername(e.target.value);
