@@ -19,6 +19,22 @@ import type {
 
 type CreatorStep = 'decorate' | 'gift' | 'share' | 'inbox';
 
+const INBOX_SESSION_KEY = 'ctg_inbox_session_v1';
+
+function loadSavedInboxSession(): ActiveInboxAuth | null {
+  try {
+    const raw = localStorage.getItem(INBOX_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveInboxAuth>;
+    if (typeof parsed.username === 'string' && typeof parsed.password === 'string') {
+      return { username: parsed.username, password: parsed.password };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function extractRouteFromLocation(): {
   friendLinkCode: string | null;
   recipientFromUrl: string | null;
@@ -67,7 +83,20 @@ export function App() {
   const [openedFromInbox, setOpenedFromInbox] = useState(false);
 
   const [step, setStep] = useState<CreatorStep>(initialRoute.openInbox ? 'inbox' : 'decorate');
-  const [inboxAuth, setInboxAuth] = useState<ActiveInboxAuth | null>(null);
+  const [inboxAuth, setInboxAuth] = useState<ActiveInboxAuth | null>(() => loadSavedInboxSession());
+
+  const handleInboxAuthChange = useCallback((next: ActiveInboxAuth | null) => {
+    setInboxAuth(next);
+    try {
+      if (next) {
+        localStorage.setItem(INBOX_SESSION_KEY, JSON.stringify(next));
+      } else {
+        localStorage.removeItem(INBOX_SESSION_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   const [treeStyle, setTreeStyle] = useState<TreeStyleId>('classic-pine');
   const [decorations, setDecorations] = useState<DecorationItem[]>([]);
@@ -190,7 +219,7 @@ export function App() {
       ) : step === 'inbox' ? (
         <InboxScreen
           auth={inboxAuth}
-          onAuthChange={setInboxAuth}
+          onAuthChange={handleInboxAuthChange}
           onOpenGift={handleOpenInboxGift}
           onBackToDecorate={() => setStep('decorate')}
         />

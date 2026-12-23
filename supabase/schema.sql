@@ -10,8 +10,8 @@
 -- 6. Server-side brute-force lockout (5 failed attempts -> 5-minute cooldown).
 -- 7. Backend audit log (`account_events`) and owner-only admin views
 --    (`admin_dashboard_stats`, `admin_accounts_overview`) visible strictly
---    to the Supabase project owner (ritutheseason03@gmail.com in Dashboard).
--- 8. Gifts expire after 31 January 2027 (2027-01-31T23:59:59Z).
+--    to the Supabase project owner (rituparnakundu03@gmail.com in Dashboard).
+-- 8. Gifts expire after 31 December 2026 (2026-12-31T23:59:59Z).
 -- ============================================================================
 
 create extension if not exists pgcrypto with schema extensions;
@@ -43,8 +43,11 @@ create table if not exists public.gift_trees (
   opened_count integer not null default 0 check (opened_count >= 0),
   last_opened_at timestamptz null,
   created_at timestamptz not null default now(),
-  expires_at timestamptz not null default '2027-01-31T23:59:59Z'::timestamptz
+  expires_at timestamptz not null default '2026-12-31T23:59:59Z'::timestamptz
 );
+
+alter table public.gift_trees
+  alter column expires_at set default '2026-12-31T23:59:59Z'::timestamptz;
 
 alter table public.gift_trees
   add column if not exists recipient_username text null check (
@@ -73,7 +76,7 @@ create policy "Allow anonymous gift creation"
   to anon, authenticated
   with check (
     expires_at > now()
-    and expires_at <= '2027-01-31T23:59:59Z'::timestamptz
+    and expires_at <= '2026-12-31T23:59:59Z'::timestamptz
     and opened_count = 0
     and last_opened_at is null
   );
@@ -262,7 +265,7 @@ begin
     last_opened_at = now()
   where g.link_code = p_link_code
     and g.expires_at > now()
-    and now() <= '2027-01-31T23:59:59Z'::timestamptz
+    and now() <= '2026-12-31T23:59:59Z'::timestamptz
   returning g.* into v_row;
 
   if not found then
@@ -368,6 +371,15 @@ begin
     raise exception 'Too many failed attempts. Please wait a few minutes and try again.';
   end if;
 
+  if not exists (select 1 from public.wish_accounts w where w.username = v_user) then
+    perform public.record_auth_failure(v_user);
+    raise exception 'Account not found';
+  end if;
+
+  if exists (select 1 from public.wish_accounts w where w.username = v_user and w.status <> 'active') then
+    raise exception 'Account is disabled';
+  end if;
+
   update public.wish_accounts w
   set
     last_login_at = now(),
@@ -457,7 +469,7 @@ begin
   from public.gift_trees g
   where g.recipient_username = v_user
     and g.expires_at > now()
-    and now() <= '2027-01-31T23:59:59Z'::timestamptz
+    and now() <= '2026-12-31T23:59:59Z'::timestamptz
   order by g.created_at desc
   limit 200;
 end;
@@ -540,7 +552,7 @@ create policy "Allow anonymous photo upload"
 notify pgrst, 'reload schema';
 
 -- ----------------------------------------------------------------------------
--- 8. Optional Scheduled Cleanup After 31 January 2027 (pg_cron)
+-- 8. Optional Scheduled Cleanup After 31 December 2026 (pg_cron)
 -- ----------------------------------------------------------------------------
 -- select cron.schedule(
 --   'delete-expired-christmas-gifts',
@@ -551,9 +563,9 @@ notify pgrst, 'reload schema';
 --       and name in (
 --         select photo_path from public.gift_trees
 --         where photo_path is not null
---           and (expires_at <= now() or now() > '2027-01-31T23:59:59Z'::timestamptz)
+--           and (expires_at <= now() or now() > '2026-12-31T23:59:59Z'::timestamptz)
 --       );
 --     delete from public.gift_trees
---     where expires_at <= now() or now() > '2027-01-31T23:59:59Z'::timestamptz;
+--     where expires_at <= now() or now() > '2026-12-31T23:59:59Z'::timestamptz;
 --   $$
 -- );

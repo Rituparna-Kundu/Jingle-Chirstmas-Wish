@@ -1,5 +1,5 @@
-export const EXPIRY_DATE_ISO = '2027-01-31T23:59:59Z';
-export const EXPIRY_DISPLAY_TEXT = '31 January 2027';
+export const EXPIRY_DATE_ISO = '2026-12-31T23:59:59Z';
+export const EXPIRY_DISPLAY_TEXT = '31 December 2026';
 
 export const MAX_SENDER_NAME_LENGTH = 40;
 export const MAX_WISH_LENGTH = 500;

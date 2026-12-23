@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Gift, Music, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import { startChristmasMusic, stopChristmasMusic } from '../lib/christmasMusic';
 import { fetchGiftTree } from '../lib/giftRepository';
+import { EXPIRY_DISPLAY_TEXT } from '../lib/security';
 import type { GiftTreeRecord } from '../types';
 import { GiftRevealModal } from './GiftRevealModal';
 import { TreeCanvas } from './TreeCanvas';
@@ -108,7 +109,7 @@ export function FriendScreen({ linkCode, onMakeOwnTree, onBackToInbox }: FriendS
           <Gift size={36} className="empty-state-icon" />
           <h1 className="page-title">Gift not available</h1>
           <p className="empty-state-text">
-            {error || 'This gift link may be incomplete or past 31 January 2027.'}
+            {error || `This gift link may be incomplete or past ${EXPIRY_DISPLAY_TEXT}.`}
           </p>
         </div>
 

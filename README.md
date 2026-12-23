@@ -119,7 +119,7 @@ Both [`vercel.json`](vercel.json) and [`netlify.toml`](netlify.toml) include SPA
 - **Input & upload limits**: Sender name max `40` chars, wish max `500` chars, decorations max `60`, photos stripped of EXIF/GPS and capped at `1.5 MB`.
 - **Rate limiting**: Client-side submission quota (`6` gifts per `10` minutes) and login cooldown (`5` failed attempts → `2` minute lockout).
 - **Password handling**: 4-character passwords (no spaces) are hashed with `PBKDF2-SHA256` (100,000 iterations) in local mode and `bcrypt` (cost 10) in Supabase. Note: the 4-character password is meant strictly for lightweight greeting-app privacy — do not reuse an important password.
-- **Automatic expiry**: Gifts and photos expire after **31 January 2027** (`2027-01-31T23:59:59Z`). A commented `pg_cron` cleanup job is included at the bottom of [`supabase/schema.sql`](supabase/schema.sql).
+- **Automatic expiry**: Gifts and photos expire after **31 December 2026** (`2026-12-31T23:59:59Z`). A commented `pg_cron` cleanup job is included at the bottom of [`supabase/schema.sql`](supabase/schema.sql).
 
 ## Troubleshooting
 

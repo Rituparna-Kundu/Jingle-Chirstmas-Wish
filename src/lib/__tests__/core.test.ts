@@ -90,9 +90,9 @@ describe('security helpers', () => {
     expect(isValidLinkCode('invalid/char*here123456')).toBe(false);
   });
 
-  it('enforces the 31 January 2027 expiry cutoff', () => {
+  it('enforces the 31 December 2026 expiry cutoff', () => {
     expect(isGiftExpired(EXPIRY_DATE_ISO, new Date('2026-12-25T12:00:00Z'))).toBe(false);
-    expect(isGiftExpired(EXPIRY_DATE_ISO, new Date('2027-02-01T00:00:00Z'))).toBe(true);
+    expect(isGiftExpired(EXPIRY_DATE_ISO, new Date('2027-01-01T00:00:00Z'))).toBe(true);
   });
 
   it('sanitizes plain text while preserving wish line breaks', () => {

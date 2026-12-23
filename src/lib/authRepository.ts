@@ -274,6 +274,14 @@ export async function signInAccount(
 
   if (error) {
     console.error('[authRepository] verify_wish_account failed:', error);
+    const msg = (error.message || '').toLowerCase();
+    if (msg.includes('account not found')) {
+      recordFailedLoginAttempt();
+      throw new Error(`No account found for @${username}. Tap "Create Account" to register it.`);
+    }
+    if (msg.includes('account is disabled')) {
+      throw new Error(`The account @${username} is currently disabled.`);
+    }
     throw new Error(
       describeSupabaseRpcError(
         error,
@@ -285,7 +293,7 @@ export async function signInAccount(
   const row = Array.isArray(data) ? data[0] : data;
   if (!row) {
     recordFailedLoginAttempt();
-    throw new Error('Wrong username or 4-character password.');
+    throw new Error('Wrong 4-character password.');
   }
 
   clearFailedLoginAttempts();
