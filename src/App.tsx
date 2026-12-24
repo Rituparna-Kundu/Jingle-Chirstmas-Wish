@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { AdminScreen } from './components/AdminScreen';
 import { DecorateScreen } from './components/DecorateScreen';
 import { FriendScreen } from './components/FriendScreen';
 import { GiftScreen } from './components/GiftScreen';
 import { InboxScreen } from './components/InboxScreen';
+import { MusicFab } from './components/MusicFab';
 import { PreviewShareScreen } from './components/PreviewShareScreen';
 import { normalizeUsername } from './lib/authRepository';
 import { addDecorationToList, createVintageStarterDecorations } from './lib/treeGeometry';
@@ -17,6 +18,35 @@ import type {
   ProcessedPhoto,
   TreeStyleId,
 } from './types';
+
+// Decorative effects are code-split and only loaded after the main content
+const EffectsLayer = lazy(() => import('./components/effects/EffectsLayer'));
+
+/** Resolves once the page has loaded and the browser is idle. */
+function useAfterMainContent(): boolean {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let idleId: number | undefined;
+    let timer: number | undefined;
+    const go = () => {
+      const ric = (window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }).requestIdleCallback;
+      if (ric) idleId = ric(() => setReady(true), { timeout: 1500 });
+      else timer = window.setTimeout(() => setReady(true), 300);
+    };
+    if (document.readyState === 'complete') go();
+    else window.addEventListener('load', go, { once: true });
+    return () => {
+      window.removeEventListener('load', go);
+      if (timer) window.clearTimeout(timer);
+      const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void })
+        .cancelIdleCallback;
+      if (idleId !== undefined && cic) cic(idleId);
+    };
+  }, []);
+  return ready;
+}
 
 type CreatorStep = 'decorate' | 'gift' | 'share' | 'inbox' | 'admin';
 
@@ -228,7 +258,18 @@ export function App() {
     setFriendLinkCode(null);
   }, [photo]);
 
+  const effectsReady = useAfterMainContent();
+  const screenKey = friendLinkCode ? `friend:${friendLinkCode}` : step;
+  // Tree screens (decorating the tree) stay effect-free
+  const showEffects = effectsReady && screenKey !== 'decorate';
+
   return (
+    <>
+    {showEffects && (
+      <Suspense fallback={null}>
+        <EffectsLayer screenKey={screenKey} />
+      </Suspense>
+    )}
     <main className="app-shell">
       {friendLinkCode ? (
         <FriendScreen
@@ -294,7 +335,9 @@ export function App() {
           onMakeAnother={resetForNewTree}
         />
       )}
+      <MusicFab />
     </main>
+    </>
   );
 }
 

@@ -47,6 +47,8 @@ body {
 }
 
 .app-shell {
+  position: relative;
+  z-index: 1; /* always above the decorative effects layer */
   width: 100%;
   max-width: 448px;
   min-height: 100dvh;
@@ -1418,4 +1420,109 @@ body {
   font-size: 12px;
   color: var(--gold);
   flex-shrink: 0;
+}
+
+/* ============ Floating music button ============ */
+.music-fab {
+  position: fixed;
+  z-index: 35; /* above page content, below the wish modal (40) */
+  right: max(14px, calc((100vw - 448px) / 2 + 14px));
+  bottom: calc(92px + env(safe-area-inset-bottom));
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 140ms ease, background 180ms ease, box-shadow 180ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.music-fab:active { transform: scale(0.93); }
+.music-fab:focus-visible { outline: 3px solid var(--gold-strong); outline-offset: 3px; }
+.music-fab--on {
+  background: linear-gradient(135deg, var(--burgundy) 0%, var(--burgundy-deep) 100%);
+  border: 2px solid var(--gold);
+  color: var(--gold-strong);
+  box-shadow: 0 0 0 4px rgba(230, 190, 120, 0.16), 0 10px 24px rgba(79, 12, 20, 0.6);
+}
+.music-fab--off {
+  background: var(--bg-card);
+  border: 2px solid rgba(235, 206, 165, 0.28);
+  color: var(--text-muted);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+.music-fab__state {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1;
+}
+.music-fab__pulse {
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  border: 2px solid var(--gold);
+  animation: musicPulse 1.8s ease-out infinite;
+  pointer-events: none;
+}
+@keyframes musicPulse {
+  from { transform: scale(1); opacity: 0.7; }
+  to { transform: scale(1.45); opacity: 0; }
+}
+
+/* ============ Decorative effects layer (behind everything) ============ */
+.fx-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+}
+.fx-layer * { pointer-events: none; }
+.fx-snow {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.fx-sleigh {
+  position: absolute;
+  top: 4vh;
+  left: 0;
+  width: 100vw;
+  aspect-ratio: 2 / 1;
+  max-height: 46vh;
+  overflow: hidden;
+}
+.fx-sleigh__img {
+  display: block;
+  width: 100%;
+  height: auto;
+  opacity: 0.9;
+  will-change: transform;
+  animation: sleighPass 5s linear both;
+  user-select: none;
+}
+@keyframes sleighPass {
+  0% { transform: translate3d(-100%, 14%, 0); }
+  50% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(100%, -10%, 0); }
+}
+.fx-chimes {
+  position: absolute;
+  top: 0;
+  right: max(0px, calc((100vw - 448px) / 2 - 8px));
+  width: min(40vw, 260px);
+  aspect-ratio: 1 / 1;
+  opacity: 0.85;
+}
+.fx-chimes svg { display: block; }
+
+@media (prefers-reduced-motion: reduce) {
+  .music-fab__pulse { animation: none; display: none; }
+  .fx-sleigh, .fx-snow { display: none; }
 }

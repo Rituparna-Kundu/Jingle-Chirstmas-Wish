@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -7,7 +7,8 @@ import {
   RefreshCw,
   ShieldAlert,
 } from 'lucide-react';
-import { startChristmasMusic, stopChristmasMusic } from '../lib/christmasMusic';
+import { useChristmasMusic } from '../hooks/useChristmasMusic';
+import { playSongOnce, toggleSong } from '../lib/christmasMusic';
 import { isSupabaseConfigured, saveGiftTree } from '../lib/giftRepository';
 import { EXPIRY_DISPLAY_TEXT } from '../lib/security';
 import type { GiftTreeDraft, GiftTreeRecord, ProcessedPhoto } from '../types';
@@ -37,13 +38,7 @@ export function PreviewShareScreen({
 }: PreviewShareScreenProps) {
   const [giftOpen, setGiftOpen] = useState(false);
   const [showCard, setShowCard] = useState(false);
-  const [musicPlaying, setMusicPlaying] = useState(false);
-
-  useEffect(() => {
-    return () => {
-      stopChristmasMusic();
-    };
-  }, []);
+  const { playing: musicPlaying } = useChristmasMusic();
 
   const [savingStatus, setSavingStatus] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -55,23 +50,12 @@ export function PreviewShareScreen({
   const supabaseReady = isSupabaseConfigured();
 
   const handleTapGift = () => {
-    void startChristmasMusic().then((started) => {
-      if (started) setMusicPlaying(true);
-    });
+    // Gift box opened in the preview: play the song once (no restart if playing)
+    void playSongOnce();
     setGiftOpen(true);
     window.setTimeout(() => {
       setShowCard(true);
     }, 420);
-  };
-
-  const handleToggleMusic = async () => {
-    if (musicPlaying) {
-      stopChristmasMusic();
-      setMusicPlaying(false);
-    } else {
-      const started = await startChristmasMusic();
-      setMusicPlaying(started);
-    }
   };
 
   const handleCreateShareLink = async () => {
@@ -241,10 +225,8 @@ export function PreviewShareScreen({
           wish={draft.wish}
           photoUrl={photo?.previewUrl ?? null}
           musicPlaying={musicPlaying}
-          onToggleMusic={handleToggleMusic}
+          onToggleMusic={toggleSong}
           onClose={() => {
-            stopChristmasMusic();
-            setMusicPlaying(false);
             setShowCard(false);
             setGiftOpen(false);
           }}

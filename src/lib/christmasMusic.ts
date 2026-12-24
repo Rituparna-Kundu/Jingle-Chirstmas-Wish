@@ -1,7 +1,12 @@
 /**
  * Traditional public-domain "We Wish You a Merry Christmas"
  * arranged as a warm celesta / Christmas music box via Web Audio API.
- * Plays instantaneously on user tap with zero external audio downloads.
+ *
+ * One app-wide player (module singleton):
+ * - plays the song ONCE per start (no looping)
+ * - starts immediately when the browser allows audio, otherwise on the next tap
+ * - screens subscribe to its state, so changing screens never restarts it
+ *   or creates a second player
  */
 
 export interface MelodyNote {
@@ -121,13 +126,51 @@ export const WE_WISH_YOU_MELODY: MelodyNote[] = [
 
 const BPM = 136;
 const BEAT_SECONDS = 60 / BPM;
-const LOOP_GAP_MS = 1400;
+const TAIL_SECONDS = 1.4; // let the final chord ring out before switching off
+
+export interface MusicState {
+  /** true while the song is sounding */
+  playing: boolean;
+  /** true while waiting for the first tap because autoplay was blocked */
+  waitingForTap: boolean;
+  /** true once the song has been requested at least once this visit */
+  activated: boolean;
+}
 
 let audioCtx: AudioContext | null = null;
 let masterGain: GainNode | null = null;
-let loopTimer: number | null = null;
-let isPlaying = false;
+let passGain: GainNode | null = null;
+let endTimer: number | null = null;
 let activeNodes: OscillatorNode[] = [];
+let generation = 0;
+let removeTapListener: (() => void) | null = null;
+
+let state: MusicState = { playing: false, waitingForTap: false, activated: false };
+const listeners = new Set<() => void>();
+
+function setState(patch: Partial<MusicState>) {
+  const next = { ...state, ...patch };
+  if (
+    next.playing === state.playing &&
+    next.waitingForTap === state.waitingForTap &&
+    next.activated === state.activated
+  ) {
+    return;
+  }
+  state = next;
+  listeners.forEach((listener) => listener());
+}
+
+export function subscribeMusic(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function getMusicState(): MusicState {
+  return state;
+}
 
 function getOrCreateContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -186,12 +229,7 @@ function playMusicBoxNote(
   activeNodes.push(osc2);
 }
 
-function playWarmChord(
-  ctx: AudioContext,
-  dest: AudioNode,
-  notes: string[],
-  startTime: number
-) {
+function playWarmChord(ctx: AudioContext, dest: AudioNode, notes: string[], startTime: number) {
   for (const noteName of notes) {
     const freq = NOTE_FREQUENCIES[noteName];
     if (!freq) continue;
@@ -212,11 +250,11 @@ function playWarmChord(
   }
 }
 
-function schedulePass(ctx: AudioContext, dest: AudioNode) {
-  if (!isPlaying) return;
-
+/** Schedules exactly one pass of the song. Returns its length in seconds. */
+function scheduleSingleSong(ctx: AudioContext, dest: AudioNode): number {
   activeNodes = [];
-  let t = ctx.currentTime + 0.04;
+  const start = ctx.currentTime + 0.04;
+  let t = start;
 
   for (const step of WE_WISH_YOU_MELODY) {
     const freq = NOTE_FREQUENCIES[step.note];
@@ -225,50 +263,19 @@ function schedulePass(ctx: AudioContext, dest: AudioNode) {
     if (step.chord && step.chord.length > 0) {
       playWarmChord(ctx, dest, step.chord, t);
     }
-
     if (freq) {
       playMusicBoxNote(ctx, dest, freq, t, dur, 0.5);
     }
-
     t += dur;
   }
 
-  const totalMs = (t - ctx.currentTime) * 1000 + LOOP_GAP_MS;
-  loopTimer = window.setTimeout(() => {
-    if (isPlaying && audioCtx && masterGain) {
-      schedulePass(audioCtx, masterGain);
-    }
-  }, totalMs);
+  return t - start + TAIL_SECONDS;
 }
 
-export async function startChristmasMusic(): Promise<boolean> {
-  const ctx = getOrCreateContext();
-  if (!ctx || !masterGain) return false;
-
-  if (ctx.state === 'suspended') {
-    try {
-      await ctx.resume();
-    } catch {
-      return false;
-    }
-  }
-
-  if (ctx.state !== 'running') {
-    return false;
-  }
-
-  if (isPlaying) return true;
-
-  isPlaying = true;
-  schedulePass(ctx, masterGain);
-  return true;
-}
-
-export function stopChristmasMusic() {
-  isPlaying = false;
-  if (loopTimer !== null) {
-    window.clearTimeout(loopTimer);
-    loopTimer = null;
+function silenceCurrentPass() {
+  if (endTimer !== null) {
+    window.clearTimeout(endTimer);
+    endTimer = null;
   }
   for (const node of activeNodes) {
     try {
@@ -278,8 +285,112 @@ export function stopChristmasMusic() {
     }
   }
   activeNodes = [];
+  if (passGain) {
+    try {
+      passGain.disconnect();
+    } catch {
+      // already disconnected
+    }
+    passGain = null;
+  }
 }
 
+function clearTapListener() {
+  if (removeTapListener) {
+    removeTapListener();
+    removeTapListener = null;
+  }
+}
+
+/** Autoplay was blocked: start on the user's next tap / key press anywhere. */
+function armFirstTap() {
+  if (removeTapListener) return;
+  const onGesture = (event: Event) => {
+    // The floating music button handles its own taps
+    const target = event.target as Element | null;
+    if (target && typeof target.closest === 'function' && target.closest('.music-fab')) return;
+    clearTapListener();
+    void playSongOnce();
+  };
+  const opts: AddEventListenerOptions = { capture: true, passive: true };
+  window.addEventListener('pointerdown', onGesture, opts);
+  window.addEventListener('keydown', onGesture, opts);
+  removeTapListener = () => {
+    window.removeEventListener('pointerdown', onGesture, opts);
+    window.removeEventListener('keydown', onGesture, opts);
+  };
+  setState({ waitingForTap: true });
+}
+
+/**
+ * Play the song once from the start. If it is already playing, nothing happens
+ * (no restart, no second player). Resolves to true when sound has started.
+ */
+export async function playSongOnce(): Promise<boolean> {
+  setState({ activated: true });
+  if (state.playing) return true;
+
+  const ctx = getOrCreateContext();
+  if (!ctx || !masterGain) return false;
+
+  const myGeneration = ++generation;
+
+  if (ctx.state !== 'running') {
+    try {
+      await ctx.resume();
+    } catch {
+      // fall through to the tap fallback
+    }
+  }
+
+  // A stop (or another start) happened while we were waiting
+  if (myGeneration !== generation) return false;
+
+  if (ctx.state !== 'running') {
+    armFirstTap();
+    return false;
+  }
+
+  clearTapListener();
+  silenceCurrentPass();
+
+  passGain = ctx.createGain();
+  passGain.gain.value = 1;
+  passGain.connect(masterGain);
+
+  const lengthSec = scheduleSingleSong(ctx, passGain);
+  setState({ playing: true, waitingForTap: false });
+
+  endTimer = window.setTimeout(() => {
+    if (myGeneration !== generation) return;
+    endTimer = null;
+    activeNodes = [];
+    setState({ playing: false });
+  }, lengthSec * 1000);
+
+  return true;
+}
+
+/** Stop the song immediately and cancel any pending first-tap start. */
+export function stopSong() {
+  generation++;
+  clearTapListener();
+  silenceCurrentPass();
+  setState({ playing: false, waitingForTap: false });
+}
+
+/** Floating button behaviour: off → play once from the start, playing → stop. */
+export function toggleSong() {
+  if (state.playing) {
+    stopSong();
+  } else {
+    void playSongOnce();
+  }
+}
+
+// Backwards-compatible names used elsewhere in the app
+export const startChristmasMusic = playSongOnce;
+export const stopChristmasMusic = stopSong;
 export function isChristmasMusicPlaying(): boolean {
-  return isPlaying;
+  return state.playing;
 }
