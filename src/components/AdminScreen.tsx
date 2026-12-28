@@ -67,7 +67,7 @@ export function AdminScreen({ onBackHome }: AdminScreenProps) {
 
   if (!data || !activePasscode) {
     return (
-      <div className="screen">
+      <div className="screen screen--enter">
         <header className="top-bar">
           <button type="button" className="back-btn" onClick={onBackHome}>
             <ArrowLeft size={18} />
@@ -116,7 +116,7 @@ export function AdminScreen({ onBackHome }: AdminScreenProps) {
   const { stats, accounts, recent_gifts, recent_events } = data;
 
   return (
-    <div className="screen">
+    <div className="screen screen--enter">
       <header className="top-bar">
         <button type="button" className="back-btn" onClick={onBackHome}>
           <ArrowLeft size={18} />

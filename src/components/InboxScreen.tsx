@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
+  Bell,
+  BellOff,
   Check,
   Copy,
   Eye,
@@ -20,6 +22,12 @@ import {
   registerAccount,
   signInAccount,
 } from '../lib/authRepository';
+import {
+  getBrowserNotificationPermission,
+  getNotificationPreference,
+  requestBrowserNotificationPermission,
+  setNotificationPreference,
+} from '../lib/wishNotifications';
 import type { ActiveInboxAuth, GiftTreeRecord } from '../types';
 import { GiftBoxSvg } from './GiftBoxArtwork';
 
@@ -28,6 +36,10 @@ interface InboxScreenProps {
   onAuthChange: (next: ActiveInboxAuth | null) => void;
   onOpenGift: (gift: GiftTreeRecord) => void;
   onBackToDecorate: () => void;
+  unreadLinkCodes?: Set<string>;
+  onWishesSynced?: (wishes: GiftTreeRecord[]) => void;
+  onMarkAllRead?: () => void;
+  refreshSignal?: number;
 }
 
 export function buildPersonalWishLink(username: string): string {
@@ -53,6 +65,10 @@ export function InboxScreen({
   onAuthChange,
   onOpenGift,
   onBackToDecorate,
+  unreadLinkCodes,
+  onWishesSynced,
+  onMarkAllRead,
+  refreshSignal = 0,
 }: InboxScreenProps) {
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
   const [usernameInput, setUsernameInput] = useState('');
@@ -65,22 +81,28 @@ export function InboxScreen({
   const [loadingWishes, setLoadingWishes] = useState(false);
   const [wishesError, setWishesError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [notifPermission, setNotifPermission] = useState(() => getBrowserNotificationPermission());
+  const [notifEnabled, setNotifEnabled] = useState(() => getNotificationPreference());
   const supabaseReady = isSupabaseConfigured();
 
-  const loadWishes = useCallback(async (creds: ActiveInboxAuth) => {
-    setLoadingWishes(true);
-    setWishesError(null);
-    try {
-      const list = await fetchReceivedWishes(creds.username, creds.password);
-      setWishes(list);
-    } catch (err) {
-      setWishesError(
-        err instanceof Error ? err.message : 'Could not load your wishes right now.'
-      );
-    } finally {
-      setLoadingWishes(false);
-    }
-  }, []);
+  const loadWishes = useCallback(
+    async (creds: ActiveInboxAuth) => {
+      setLoadingWishes(true);
+      setWishesError(null);
+      try {
+        const list = await fetchReceivedWishes(creds.username, creds.password);
+        setWishes(list);
+        onWishesSynced?.(list);
+      } catch (err) {
+        setWishesError(
+          err instanceof Error ? err.message : 'Could not load your wishes right now.'
+        );
+      } finally {
+        setLoadingWishes(false);
+      }
+    },
+    [onWishesSynced]
+  );
 
   useEffect(() => {
     if (auth) {
@@ -88,7 +110,22 @@ export function InboxScreen({
     } else {
       setWishes([]);
     }
-  }, [auth, loadWishes]);
+  }, [auth, loadWishes, refreshSignal]);
+
+  const handleToggleAlerts = async () => {
+    if (notifPermission === 'unsupported' || notifPermission === 'denied') {
+      return;
+    }
+    if (notifPermission === 'default') {
+      const nextPerm = await requestBrowserNotificationPermission();
+      setNotifPermission(nextPerm);
+      setNotifEnabled(nextPerm === 'granted');
+      return;
+    }
+    const nextEnabled = !notifEnabled;
+    setNotificationPreference(nextEnabled);
+    setNotifEnabled(nextEnabled);
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -142,7 +179,7 @@ export function InboxScreen({
 
   if (!auth) {
     return (
-      <div className="screen">
+      <div className="screen screen--enter">
         <header className="top-bar">
           <button type="button" className="back-btn" onClick={onBackToDecorate}>
             <ArrowLeft size={18} />
@@ -286,7 +323,7 @@ export function InboxScreen({
   const personalLink = buildPersonalWishLink(auth.username);
 
   return (
-    <div className="screen">
+    <div className="screen screen--enter">
       <header className="top-bar">
         <button type="button" className="back-btn" onClick={onBackToDecorate}>
           <ArrowLeft size={18} />
@@ -332,19 +369,62 @@ export function InboxScreen({
         </div>
       </section>
 
+      {/* Browser wish alerts toggle */}
+      {notifPermission !== 'unsupported' && (
+        <div className="inbox-alert-bar">
+          <div className="inbox-alert-bar__info">
+            {notifPermission === 'granted' && notifEnabled ? (
+              <Bell size={15} className="inbox-alert-bar__icon" aria-hidden="true" />
+            ) : (
+              <BellOff size={15} className="inbox-alert-bar__icon" aria-hidden="true" />
+            )}
+            <span>
+              {notifPermission === 'denied'
+                ? 'Browser notifications are blocked in site settings.'
+                : notifPermission === 'granted' && notifEnabled
+                  ? 'New wish alerts are active.'
+                  : 'Get notified whenever a new wish arrives.'}
+            </span>
+          </div>
+          {notifPermission !== 'denied' && (
+            <button
+              type="button"
+              className={`inbox-alert-btn ${
+                notifPermission === 'granted' && notifEnabled ? '' : 'inbox-alert-btn--muted'
+              }`}
+              onClick={() => void handleToggleAlerts()}
+            >
+              {notifPermission === 'default'
+                ? 'Enable Alerts'
+                : notifEnabled
+                  ? 'Alerts On'
+                  : 'Alerts Muted'}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Wishes list */}
       <section className="wishes-section">
         <div className="field-label-row">
           <span className="field-label">From your friends</span>
-          <button
-            type="button"
-            className="preset-chip"
-            onClick={() => void loadWishes(auth)}
-            disabled={loadingWishes}
-          >
-            <RefreshCw size={13} />
-            <span>{loadingWishes ? 'Loading…' : 'Refresh'}</span>
-          </button>
+          <div className="top-actions">
+            {unreadLinkCodes && unreadLinkCodes.size > 0 && onMarkAllRead && (
+              <button type="button" className="preset-chip" onClick={onMarkAllRead}>
+                <Check size={13} />
+                <span>Mark read</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="preset-chip"
+              onClick={() => void loadWishes(auth)}
+              disabled={loadingWishes}
+            >
+              <RefreshCw size={13} />
+              <span>{loadingWishes ? 'Loading…' : 'Refresh'}</span>
+            </button>
+          </div>
         </div>
 
         {!supabaseReady && (
@@ -378,31 +458,37 @@ export function InboxScreen({
           </div>
         ) : (
           <div className="wishes-list">
-            {wishes.map((item) => (
-              <button
-                key={item.linkCode}
-                type="button"
-                className="wish-inbox-card"
-                onClick={() => onOpenGift(item)}
-              >
-                <div className="wish-inbox-card__box">
-                  <GiftBoxSvg styleId={item.boxStyle} className="wish-inbox-card__svg" />
-                </div>
-                <div className="wish-inbox-card__body">
-                  <div className="wish-inbox-card__meta">
-                    <span className="wish-inbox-card__sender">From {item.senderName}</span>
-                    <span className="wish-inbox-card__date">
-                      {formatReceivedDate(item.createdAt)}
+            {wishes.map((item) => {
+              const isUnread = unreadLinkCodes?.has(item.linkCode) ?? false;
+              return (
+                <button
+                  key={item.linkCode}
+                  type="button"
+                  className={`wish-inbox-card ${isUnread ? 'wish-inbox-card--unread' : ''}`}
+                  onClick={() => onOpenGift(item)}
+                >
+                  <div className="wish-inbox-card__box">
+                    <GiftBoxSvg styleId={item.boxStyle} className="wish-inbox-card__svg" />
+                  </div>
+                  <div className="wish-inbox-card__body">
+                    <div className="wish-inbox-card__meta">
+                      <span className="wish-inbox-card__sender">From {item.senderName}</span>
+                      <div className="top-actions">
+                        {isUnread && <span className="wish-new-pill">New</span>}
+                        <span className="wish-inbox-card__date">
+                          {formatReceivedDate(item.createdAt)}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="wish-inbox-card__snippet">{item.wish}</p>
+                    <span className="wish-inbox-card__cta">
+                      <Sparkles size={13} aria-hidden="true" />
+                      <span>Open tree &amp; music</span>
                     </span>
                   </div>
-                  <p className="wish-inbox-card__snippet">{item.wish}</p>
-                  <span className="wish-inbox-card__cta">
-                    <Sparkles size={13} aria-hidden="true" />
-                    <span>Open tree &amp; music</span>
-                  </span>
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         )}
       </section>

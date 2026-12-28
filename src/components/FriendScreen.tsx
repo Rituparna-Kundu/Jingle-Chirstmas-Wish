@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Gift, Music, Sparkles, Volume2, VolumeX } from 'lucide-react';
-import { startChristmasMusic, stopChristmasMusic } from '../lib/christmasMusic';
+import { ArrowLeft, Gift, Music, Sparkles } from 'lucide-react';
 import { fetchGiftTree } from '../lib/giftRepository';
 import { EXPIRY_DISPLAY_TEXT } from '../lib/security';
 import type { GiftTreeRecord } from '../types';
@@ -10,25 +9,35 @@ import { TreeCanvas } from './TreeCanvas';
 
 interface FriendScreenProps {
   linkCode: string;
-  onMakeOwnTree: () => void;
+  musicPlaying: boolean;
+  onToggleMusic: () => void;
+  onGiftOpened: () => void;
+  onMakeOwnTree: (replyToLinkCode: string) => void;
   onBackToInbox?: () => void;
+  onTreeVisibilityChange?: (visible: boolean) => void;
+  unreadWishCount?: number;
 }
 
-export function FriendScreen({ linkCode, onMakeOwnTree, onBackToInbox }: FriendScreenProps) {
+export function FriendScreen({
+  linkCode,
+  musicPlaying,
+  onToggleMusic,
+  onGiftOpened,
+  onMakeOwnTree,
+  onBackToInbox,
+  onTreeVisibilityChange,
+  unreadWishCount = 0,
+}: FriendScreenProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [gift, setGift] = useState<GiftTreeRecord | null>(null);
   const [giftOpen, setGiftOpen] = useState(false);
   const [showCard, setShowCard] = useState(false);
-  const [musicPlaying, setMusicPlaying] = useState(false);
 
-  // Stop music cleanly when leaving the friend view
   useEffect(() => {
-    return () => {
-      stopChristmasMusic();
-    };
-  }, []);
+    onTreeVisibilityChange?.(!loading && !error && Boolean(gift));
+  }, [loading, error, gift, onTreeVisibilityChange]);
 
   useEffect(() => {
     let cancelled = false;
@@ -46,11 +55,6 @@ export function FriendScreen({ linkCode, onMakeOwnTree, onBackToInbox }: FriendS
           setError('This Christmas gift could not be found or has expired.');
         } else {
           setGift(result);
-          // Attempt gentle autoplay; browsers may block until the friend taps the gift
-          const started = await startChristmasMusic();
-          if (!cancelled && started) {
-            setMusicPlaying(true);
-          }
         }
       } catch (err) {
         if (cancelled) return;
@@ -66,31 +70,16 @@ export function FriendScreen({ linkCode, onMakeOwnTree, onBackToInbox }: FriendS
     };
   }, [linkCode]);
 
-  const handleToggleMusic = async () => {
-    if (musicPlaying) {
-      stopChristmasMusic();
-      setMusicPlaying(false);
-    } else {
-      const started = await startChristmasMusic();
-      setMusicPlaying(started);
-    }
-  };
-
   const handleOpenGift = () => {
-    // Start "We Wish You a Merry Christmas" immediately on the gift tap gesture
-    void startChristmasMusic().then((started) => {
-      if (started) setMusicPlaying(true);
-    });
     setGiftOpen(true);
+    onGiftOpened();
     window.setTimeout(() => {
       setShowCard(true);
-    }, 450);
+    }, 520);
   };
 
   const handleMakeOwnTree = () => {
-    stopChristmasMusic();
-    setMusicPlaying(false);
-    onMakeOwnTree();
+    onMakeOwnTree(linkCode);
   };
 
   const shareUrl = (() => {
@@ -145,21 +134,22 @@ export function FriendScreen({ linkCode, onMakeOwnTree, onBackToInbox }: FriendS
   }
 
   return (
-    <div className="screen">
+    <div className="screen screen--enter">
       <header className="top-bar top-bar--friend">
         <div className="friend-header">
           {onBackToInbox ? (
             <button
               type="button"
               className="back-btn"
-              onClick={() => {
-                stopChristmasMusic();
-                setMusicPlaying(false);
-                onBackToInbox();
-              }}
+              onClick={onBackToInbox}
             >
               <ArrowLeft size={16} />
               <span>My Wishes</span>
+              {unreadWishCount > 0 && (
+                <span className="unread-badge">
+                  {unreadWishCount > 99 ? '99+' : unreadWishCount}
+                </span>
+              )}
             </button>
           ) : (
             <span className="step-pill">
@@ -169,21 +159,6 @@ export function FriendScreen({ linkCode, onMakeOwnTree, onBackToInbox }: FriendS
           )}
           <h1 className="page-title">A tree from {gift.senderName}</h1>
         </div>
-
-        <button
-          type="button"
-          className={`music-pill ${musicPlaying ? 'music-pill--playing' : ''}`}
-          onClick={handleToggleMusic}
-          aria-label={
-            musicPlaying
-              ? 'Mute We Wish You a Merry Christmas'
-              : 'Play We Wish You a Merry Christmas'
-          }
-          title="We Wish You a Merry Christmas"
-        >
-          {musicPlaying ? <Volume2 size={16} /> : <VolumeX size={16} />}
-          <span>{musicPlaying ? 'Music On' : 'Play Music'}</span>
-        </button>
       </header>
 
       <div className="canvas-card">
@@ -238,7 +213,7 @@ export function FriendScreen({ linkCode, onMakeOwnTree, onBackToInbox }: FriendS
           wish={gift.wish}
           photoUrl={gift.photoUrl}
           musicPlaying={musicPlaying}
-          onToggleMusic={handleToggleMusic}
+          onToggleMusic={onToggleMusic}
           onShareToStatus={handleJumpToStatusShare}
           onClose={() => {
             setShowCard(false);

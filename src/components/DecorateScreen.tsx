@@ -1,6 +1,7 @@
 import { Inbox, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import { getStarPositionForStyle, isStarVariant } from '../lib/treeGeometry';
 import type { DecorationItem, DecorationVariant, GiftBoxStyleId, TreeStyleId } from '../types';
+import { StepProgress } from './StepProgress';
 import {
   DECORATION_PALETTE,
   DecorationGlyph,
@@ -25,6 +26,7 @@ interface DecorateScreenProps {
   onOpenInbox: () => void;
   recipientUsername?: string | null;
   inboxUsername?: string | null;
+  unreadWishCount?: number;
   onNext: () => void;
 }
 
@@ -44,6 +46,7 @@ export function DecorateScreen({
   onOpenInbox,
   recipientUsername,
   inboxUsername,
+  unreadWishCount = 0,
   onNext,
 }: DecorateScreenProps) {
   const handlePaletteTap = (kind: DecorationVariant) => {
@@ -63,10 +66,9 @@ export function DecorateScreen({
   };
 
   return (
-    <div className="screen">
+    <div className="screen screen--enter">
       <header className="top-bar">
         <div>
-          <span className="step-pill">Step 1 of 3</span>
           <h1 className="page-title">Decorate your tree</h1>
         </div>
 
@@ -75,11 +77,18 @@ export function DecorateScreen({
             type="button"
             className="icon-btn inbox-btn"
             onClick={onOpenInbox}
-            aria-label="Open received wishes inbox"
+            aria-label={
+              unreadWishCount > 0
+                ? `Open received wishes inbox (${unreadWishCount} new)`
+                : 'Open received wishes inbox'
+            }
             title="My Wishes"
           >
             <Inbox size={16} />
-            <span>{inboxUsername ? `@${inboxUsername}` : 'Wishes'}</span>
+            <span className="hide-on-xs">{inboxUsername ? `@${inboxUsername}` : 'Inbox'}</span>
+            {unreadWishCount > 0 && (
+              <span className="unread-badge">{unreadWishCount > 99 ? '99+' : unreadWishCount}</span>
+            )}
           </button>
           <button
             type="button"
@@ -103,6 +112,8 @@ export function DecorateScreen({
           </button>
         </div>
       </header>
+
+      <StepProgress current="decorate" />
 
       {recipientUsername && (
         <div className="recipient-banner">
@@ -191,7 +202,7 @@ export function DecorateScreen({
       {/* One main button per screen */}
       <div className="sticky-cta">
         <button type="button" className="primary-btn" onClick={onNext}>
-          Next: Add Gift &amp; Wish
+          Next: Write Wish
         </button>
       </div>
     </div>

@@ -1,22 +1,26 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   ArrowLeft,
   Check,
   Copy,
   Globe,
+  Loader2,
   RefreshCw,
   ShieldAlert,
 } from 'lucide-react';
-import { startChristmasMusic, stopChristmasMusic } from '../lib/christmasMusic';
 import { isSupabaseConfigured, saveGiftTree } from '../lib/giftRepository';
 import { EXPIRY_DISPLAY_TEXT } from '../lib/security';
 import type { GiftTreeDraft, GiftTreeRecord, ProcessedPhoto } from '../types';
 import { GiftRevealModal } from './GiftRevealModal';
+import { StepProgress } from './StepProgress';
 import { TreeCanvas } from './TreeCanvas';
 
 interface PreviewShareScreenProps {
   draft: GiftTreeDraft;
   photo: ProcessedPhoto | null;
+  musicPlaying: boolean;
+  onToggleMusic: () => void;
+  onGiftOpened: () => void;
   onBack: () => void;
   onMakeAnother: () => void;
 }
@@ -32,18 +36,14 @@ export function buildShareUrl(linkCode: string): string {
 export function PreviewShareScreen({
   draft,
   photo,
+  musicPlaying,
+  onToggleMusic,
+  onGiftOpened,
   onBack,
   onMakeAnother,
 }: PreviewShareScreenProps) {
   const [giftOpen, setGiftOpen] = useState(false);
   const [showCard, setShowCard] = useState(false);
-  const [musicPlaying, setMusicPlaying] = useState(false);
-
-  useEffect(() => {
-    return () => {
-      stopChristmasMusic();
-    };
-  }, []);
 
   const [savingStatus, setSavingStatus] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -55,23 +55,11 @@ export function PreviewShareScreen({
   const supabaseReady = isSupabaseConfigured();
 
   const handleTapGift = () => {
-    void startChristmasMusic().then((started) => {
-      if (started) setMusicPlaying(true);
-    });
     setGiftOpen(true);
+    onGiftOpened();
     window.setTimeout(() => {
       setShowCard(true);
-    }, 420);
-  };
-
-  const handleToggleMusic = async () => {
-    if (musicPlaying) {
-      stopChristmasMusic();
-      setMusicPlaying(false);
-    } else {
-      const started = await startChristmasMusic();
-      setMusicPlaying(started);
-    }
+    }, 520);
   };
 
   const handleCreateShareLink = async () => {
@@ -107,21 +95,22 @@ export function PreviewShareScreen({
   };
 
   return (
-    <div className="screen">
+    <div className="screen screen--enter">
       <header className="top-bar">
         {!savedRecord ? (
           <button type="button" className="back-btn" onClick={onBack} disabled={Boolean(savingStatus)}>
             <ArrowLeft size={18} />
-            <span>Edit Gift</span>
+            <span>Add photo</span>
           </button>
         ) : (
           <span className="step-pill step-pill--success">Ready to share</span>
         )}
-        <span className="step-pill">Step 3 of 3</span>
       </header>
 
+      <StepProgress current="share" />
+
       <h1 className="page-title">
-        {savedRecord ? 'Your gift is wrapped!' : 'Preview your gift'}
+        {savedRecord ? 'Your gift is wrapped!' : 'Preview & share'}
       </h1>
 
       <div className="canvas-card">
@@ -163,7 +152,10 @@ export function PreviewShareScreen({
               disabled={Boolean(savingStatus)}
             >
               {savingStatus ? (
-                <span>{savingStatus}</span>
+                <>
+                  <Loader2 size={18} className="spin-icon" aria-hidden="true" />
+                  <span>{savingStatus}</span>
+                </>
               ) : saveError ? (
                 <>
                   <RefreshCw size={18} />
@@ -192,6 +184,13 @@ export function PreviewShareScreen({
                 onClick={(e) => e.currentTarget.select()}
               />
             </div>
+
+            {copied && (
+              <div className="copied-banner" role="status" aria-live="polite">
+                <Check size={15} aria-hidden="true" />
+                <span>Link copied! Send it to your friend.</span>
+              </div>
+            )}
 
             <div className="notice-box notice-box--compact">
               <ShieldAlert size={16} className="notice-box__icon" aria-hidden="true" />
@@ -241,10 +240,8 @@ export function PreviewShareScreen({
           wish={draft.wish}
           photoUrl={photo?.previewUrl ?? null}
           musicPlaying={musicPlaying}
-          onToggleMusic={handleToggleMusic}
+          onToggleMusic={onToggleMusic}
           onClose={() => {
-            stopChristmasMusic();
-            setMusicPlaying(false);
             setShowCard(false);
             setGiftOpen(false);
           }}

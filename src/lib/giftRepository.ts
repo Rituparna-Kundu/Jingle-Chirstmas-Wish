@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { isSupabaseConfigured, normalizeUsername, validateUsername } from './authRepository';
+import { dispatchWishSavedEvent } from './wishNotifications';
 import {
   EXPIRY_DATE_ISO,
   MAX_DECORATIONS,
@@ -7,14 +8,53 @@ import {
   MAX_WISH_LENGTH,
   checkAndRecordSubmissionQuota,
   generateLinkCode,
+  getOrCreateCreatorKey,
+  hashCreatorKeyHex,
   isGiftExpired,
   isValidLinkCode,
+  readExistingCreatorKey,
   sanitizePlainText,
 } from './security';
-import type { GiftTreeDraft, GiftTreeRecord, ProcessedPhoto } from '../types';
+import type {
+  CreatorNotification,
+  GiftTreeDraft,
+  GiftTreeRecord,
+  ProcessedPhoto,
+} from '../types';
 
 const LOCAL_STORAGE_PREFIX = 'ctg_gift_';
+const LOCAL_NOTIFS_KEY = 'ctg_creator_notifications_v1';
 const PHOTO_BUCKET = 'gift-photos';
+
+interface LocalStoredGift extends GiftTreeRecord {
+  openedCount?: number;
+  creatorKeyHash?: string | null;
+}
+
+interface LocalStoredNotification extends CreatorNotification {
+  creatorKeyHash: string;
+}
+
+function readLocalNotifications(): LocalStoredNotification[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(LOCAL_NOTIFS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as LocalStoredNotification[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalNotifications(list: LocalStoredNotification[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(LOCAL_NOTIFS_KEY, JSON.stringify(list.slice(-100)));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
 const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
@@ -84,6 +124,11 @@ export async function saveGiftTree(
   const linkCode = generateLinkCode();
   const createdAt = new Date().toISOString();
   const decorations = draft.decorations.slice(0, MAX_DECORATIONS);
+  const creatorKey = getOrCreateCreatorKey();
+  const parentLinkCode =
+    draft.parentLinkCode && isValidLinkCode(draft.parentLinkCode)
+      ? draft.parentLinkCode.trim()
+      : null;
 
   const client = getSupabase();
 
@@ -95,18 +140,23 @@ export async function saveGiftTree(
       localPhotoDataUrl = await blobToDataUrl(photo.blob);
     }
 
-    const record: GiftTreeRecord = {
+    const creatorKeyHash = creatorKey ? await hashCreatorKeyHex(creatorKey) : null;
+
+    const record: LocalStoredGift = {
       linkCode,
       treeStyle: draft.treeStyle,
       decorations,
       boxStyle: draft.boxStyle,
       senderName,
       recipientUsername,
+      parentLinkCode,
       wish,
       photoPath: photo ? photo.randomFilename : null,
       photoUrl: localPhotoDataUrl,
       createdAt,
       expiresAt: EXPIRY_DATE_ISO,
+      openedCount: 0,
+      creatorKeyHash,
     };
 
     try {
@@ -117,6 +167,33 @@ export async function saveGiftTree(
       );
     }
 
+    // Local notification for reply tree
+    if (parentLinkCode) {
+      try {
+        const parentRaw = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}${parentLinkCode}`);
+        if (parentRaw) {
+          const parent = JSON.parse(parentRaw) as LocalStoredGift;
+          if (parent.creatorKeyHash && parent.creatorKeyHash !== creatorKeyHash) {
+            const existing = readLocalNotifications();
+            existing.unshift({
+              id: Date.now() + Math.floor(Math.random() * 1000),
+              creatorKeyHash: parent.creatorKeyHash,
+              eventType: 'tree_reply',
+              giftLinkCode: parentLinkCode,
+              replyLinkCode: linkCode,
+              actorName: senderName,
+              createdAt,
+              readAt: null,
+            });
+            writeLocalNotifications(existing);
+          }
+        }
+      } catch {
+        // Ignore local notification error
+      }
+    }
+
+    dispatchWishSavedEvent(recipientUsername);
     return { record, uploadedPath: record.photoPath };
   }
 
@@ -141,17 +218,46 @@ export async function saveGiftTree(
 
   callbacks?.onStatus?.('Saving your tree & creating link…');
 
-  const { error: insertError } = await client.from('gift_trees').insert({
-    link_code: linkCode,
-    sender_name: senderName,
-    recipient_username: recipientUsername,
-    tree_style: draft.treeStyle,
-    decorations,
-    box_style: draft.boxStyle,
-    wish,
-    photo_path: uploadedPath,
-    expires_at: EXPIRY_DATE_ISO,
+  let insertError: { code?: string; message?: string } | null = null;
+
+  // Prefer the atomic RPC (sets creator_key_hash and triggers tree_reply notification)
+  const rpcResult = await client.rpc('create_gift_tree', {
+    p_link_code: linkCode,
+    p_sender_name: senderName,
+    p_recipient_username: recipientUsername,
+    p_tree_style: draft.treeStyle,
+    p_decorations: decorations,
+    p_box_style: draft.boxStyle,
+    p_wish: wish,
+    p_photo_path: uploadedPath,
+    p_expires_at: EXPIRY_DATE_ISO,
+    p_creator_key: creatorKey,
+    p_parent_link_code: parentLinkCode,
   });
+
+  if (rpcResult.error) {
+    const rpcMsg = (rpcResult.error.message || '').toLowerCase();
+    const rpcMissing =
+      rpcResult.error.code === 'PGRST202' || rpcMsg.includes('could not find the function');
+
+    if (rpcMissing) {
+      // Backwards-compatible fallback before the new SQL migration is run
+      const fallback = await client.from('gift_trees').insert({
+        link_code: linkCode,
+        sender_name: senderName,
+        recipient_username: recipientUsername,
+        tree_style: draft.treeStyle,
+        decorations,
+        box_style: draft.boxStyle,
+        wish,
+        photo_path: uploadedPath,
+        expires_at: EXPIRY_DATE_ISO,
+      });
+      insertError = fallback.error;
+    } else {
+      insertError = rpcResult.error;
+    }
+  }
 
   if (insertError) {
     console.error('[giftRepository] gift_trees insert failed:', insertError);
@@ -174,6 +280,8 @@ export async function saveGiftTree(
     ? client.storage.from(PHOTO_BUCKET).getPublicUrl(uploadedPath).data.publicUrl
     : null;
 
+  dispatchWishSavedEvent(recipientUsername);
+
   return {
     record: {
       linkCode,
@@ -182,6 +290,7 @@ export async function saveGiftTree(
       boxStyle: draft.boxStyle,
       senderName,
       recipientUsername,
+      parentLinkCode,
       wish,
       photoPath: uploadedPath,
       photoUrl,
@@ -207,11 +316,37 @@ export async function fetchGiftTree(linkCode: string): Promise<GiftTreeRecord | 
     try {
       const raw = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}${cleanCode}`);
       if (!raw) return null;
-      const parsed = JSON.parse(raw) as GiftTreeRecord;
+      const parsed = JSON.parse(raw) as LocalStoredGift;
       if (isGiftExpired(parsed.expiresAt)) {
         localStorage.removeItem(`${LOCAL_STORAGE_PREFIX}${cleanCode}`);
         return null;
       }
+
+      // Track first open in local mode and emit a creator notification
+      const prevCount = typeof parsed.openedCount === 'number' ? parsed.openedCount : 0;
+      parsed.openedCount = prevCount + 1;
+      localStorage.setItem(`${LOCAL_STORAGE_PREFIX}${cleanCode}`, JSON.stringify(parsed));
+
+      if (prevCount === 0 && parsed.creatorKeyHash) {
+        const list = readLocalNotifications();
+        const alreadyExists = list.some(
+          (n) => n.eventType === 'gift_opened' && n.giftLinkCode === parsed.linkCode
+        );
+        if (!alreadyExists) {
+          list.unshift({
+            id: Date.now() + Math.floor(Math.random() * 1000),
+            creatorKeyHash: parsed.creatorKeyHash,
+            eventType: 'gift_opened',
+            giftLinkCode: parsed.linkCode,
+            replyLinkCode: null,
+            actorName: parsed.senderName,
+            createdAt: new Date().toISOString(),
+            readAt: null,
+          });
+          writeLocalNotifications(list);
+        }
+      }
+
       return parsed;
     } catch {
       return null;
@@ -249,4 +384,84 @@ export async function fetchGiftTree(linkCode: string): Promise<GiftTreeRecord | 
     createdAt: row.created_at,
     expiresAt: row.expires_at,
   };
+}
+
+/**
+ * Fetches private notifications (first gift opens & reply trees) belonging strictly
+ * to this browser's private creator key.
+ */
+export async function fetchCreatorNotifications(): Promise<CreatorNotification[]> {
+  const creatorKey = readExistingCreatorKey();
+  if (!creatorKey) return [];
+
+  const client = getSupabase();
+
+  if (!client) {
+    const hash = await hashCreatorKeyHex(creatorKey);
+    return readLocalNotifications()
+      .filter((n) => n.creatorKeyHash === hash)
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+      .slice(0, 50)
+      .map(({ creatorKeyHash: _omit, ...rest }) => rest);
+  }
+
+  const { data, error } = await client.rpc('get_creator_notifications', {
+    p_creator_key: creatorKey,
+  });
+
+  if (error) {
+    const msg = (error.message || '').toLowerCase();
+    // Gracefully return empty if the SQL migration hasn't been executed yet
+    if (error.code === 'PGRST202' || msg.includes('could not find the function')) {
+      return [];
+    }
+    throw new Error('Could not check notifications right now.');
+  }
+
+  const rows = Array.isArray(data) ? data : [];
+  return rows.map((row) => ({
+    id: Number(row.id),
+    eventType: row.event_type === 'tree_reply' ? 'tree_reply' : 'gift_opened',
+    giftLinkCode: String(row.gift_link_code),
+    replyLinkCode: row.reply_link_code ? String(row.reply_link_code) : null,
+    actorName: row.actor_name ? String(row.actor_name) : null,
+    createdAt: String(row.created_at),
+    readAt: row.read_at ? String(row.read_at) : null,
+  }));
+}
+
+/**
+ * Marks matching creator notifications as read (server checks creator key ownership).
+ */
+export async function markCreatorNotificationsRead(ids?: number[]): Promise<void> {
+  const creatorKey = readExistingCreatorKey();
+  if (!creatorKey) return;
+
+  const client = getSupabase();
+
+  if (!client) {
+    const hash = await hashCreatorKeyHex(creatorKey);
+    const idSet = ids ? new Set(ids) : null;
+    const now = new Date().toISOString();
+    const updated = readLocalNotifications().map((n) => {
+      if (n.creatorKeyHash !== hash || n.readAt !== null) return n;
+      if (idSet && !idSet.has(n.id)) return n;
+      return { ...n, readAt: now };
+    });
+    writeLocalNotifications(updated);
+    return;
+  }
+
+  const { error } = await client.rpc('mark_creator_notifications_read', {
+    p_creator_key: creatorKey,
+    p_ids: ids && ids.length > 0 ? ids : null,
+  });
+
+  if (error) {
+    const msg = (error.message || '').toLowerCase();
+    if (error.code === 'PGRST202' || msg.includes('could not find the function')) {
+      return;
+    }
+    console.warn('[giftRepository] mark_creator_notifications_read failed:', error);
+  }
 }

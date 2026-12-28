@@ -8,6 +8,7 @@ export const MAX_DECORATIONS = 60;
 const RATE_LIMIT_KEY = 'ctg_recent_submissions_v1';
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_SUBMISSIONS_PER_WINDOW = 6;
+const CREATOR_KEY_STORAGE = 'ctg_creator_key_v1';
 
 /**
  * Generates a high-entropy URL-safe random link code (~128 bits).
@@ -20,6 +21,62 @@ export function generateLinkCode(): string {
     binary += String.fromCharCode(bytes[i]);
   }
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/**
+ * Generates a 256-bit private creator key (never put in shared URLs).
+ */
+export function generateCreatorKey(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function isValidCreatorKey(key: string | null | undefined): boolean {
+  if (!key) return false;
+  const trimmed = key.trim();
+  return trimmed.length >= 24 && trimmed.length <= 128 && /^[A-Za-z0-9_-]+$/.test(trimmed);
+}
+
+/**
+ * Returns this browser's persistent private creator key, generating one on first use.
+ */
+export function getOrCreateCreatorKey(): string | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const existing = localStorage.getItem(CREATOR_KEY_STORAGE);
+    if (isValidCreatorKey(existing)) return existing!.trim();
+    const created = generateCreatorKey();
+    localStorage.setItem(CREATOR_KEY_STORAGE, created);
+    return created;
+  } catch {
+    return null;
+  }
+}
+
+export function readExistingCreatorKey(): string | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const existing = localStorage.getItem(CREATOR_KEY_STORAGE);
+    return isValidCreatorKey(existing) ? existing!.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * SHA-256 hex digest helper for local-mode notification ownership matching.
+ */
+export async function hashCreatorKeyHex(creatorKey: string): Promise<string> {
+  const data = new TextEncoder().encode(creatorKey.trim());
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
 }
 
 /**

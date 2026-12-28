@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Share2, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import { EXPIRY_DISPLAY_TEXT } from '../lib/security';
 
@@ -20,9 +21,23 @@ export function GiftRevealModal({
   onShareToStatus,
   onClose,
 }: GiftRevealModalProps) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="gift-card-title">
-      <div className="gift-card-modal">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="gift-card-title"
+      onClick={onClose}
+    >
+      <div className="gift-card-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-top-controls">
           {onToggleMusic && (
             <button

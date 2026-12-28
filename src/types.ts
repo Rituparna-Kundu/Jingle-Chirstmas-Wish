@@ -43,6 +43,7 @@ export interface GiftTreeDraft {
   senderName: string;
   wish: string;
   recipientUsername?: string | null;
+  parentLinkCode?: string | null;
 }
 
 export interface GiftTreeRecord extends GiftTreeDraft {
@@ -51,6 +52,18 @@ export interface GiftTreeRecord extends GiftTreeDraft {
   photoUrl: string | null;
   createdAt: string;
   expiresAt: string;
+}
+
+export type CreatorNotificationEventType = 'gift_opened' | 'tree_reply';
+
+export interface CreatorNotification {
+  id: number;
+  eventType: CreatorNotificationEventType;
+  giftLinkCode: string;
+  replyLinkCode: string | null;
+  actorName: string | null;
+  createdAt: string;
+  readAt: string | null;
 }
 
 export interface ProcessedPhoto {

@@ -121,13 +121,37 @@ export const WE_WISH_YOU_MELODY: MelodyNote[] = [
 
 const BPM = 136;
 const BEAT_SECONDS = 60 / BPM;
-const LOOP_GAP_MS = 1400;
+const FINAL_RELEASE_MS = 1200;
 
 let audioCtx: AudioContext | null = null;
 let masterGain: GainNode | null = null;
-let loopTimer: number | null = null;
+let endTimer: number | null = null;
 let isPlaying = false;
+let startRequestId = 0;
 let activeNodes: OscillatorNode[] = [];
+const stateListeners = new Set<(playing: boolean) => void>();
+
+function notifyListeners() {
+  for (const listener of stateListeners) {
+    try {
+      listener(isPlaying);
+    } catch {
+      // Ignore listener errors
+    }
+  }
+}
+
+export function subscribeMusicState(listener: (playing: boolean) => void): () => void {
+  stateListeners.add(listener);
+  return () => {
+    stateListeners.delete(listener);
+  };
+}
+
+export function computeMelodyDurationMs(): number {
+  const totalBeats = WE_WISH_YOU_MELODY.reduce((sum, step) => sum + step.beats, 0);
+  return Math.round(totalBeats * BEAT_SECONDS * 1000) + FINAL_RELEASE_MS;
+}
 
 function getOrCreateContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -212,7 +236,7 @@ function playWarmChord(
   }
 }
 
-function schedulePass(ctx: AudioContext, dest: AudioNode) {
+function scheduleSinglePass(ctx: AudioContext, dest: AudioNode) {
   if (!isPlaying) return;
 
   activeNodes = [];
@@ -233,17 +257,27 @@ function schedulePass(ctx: AudioContext, dest: AudioNode) {
     t += dur;
   }
 
-  const totalMs = (t - ctx.currentTime) * 1000 + LOOP_GAP_MS;
-  loopTimer = window.setTimeout(() => {
-    if (isPlaying && audioCtx && masterGain) {
-      schedulePass(audioCtx, masterGain);
-    }
+  // Stop cleanly once the final note fades out — NO looping.
+  const totalMs = Math.max(500, Math.round((t - ctx.currentTime) * 1000) + FINAL_RELEASE_MS);
+  if (endTimer !== null) {
+    window.clearTimeout(endTimer);
+  }
+  endTimer = window.setTimeout(() => {
+    endTimer = null;
+    isPlaying = false;
+    activeNodes = [];
+    notifyListeners();
   }, totalMs);
 }
 
 export async function startChristmasMusic(): Promise<boolean> {
+  // Never create a second overlapping player or restart while already playing.
+  if (isPlaying) return true;
+
   const ctx = getOrCreateContext();
   if (!ctx || !masterGain) return false;
+
+  const thisRequest = ++startRequestId;
 
   if (ctx.state === 'suspended') {
     try {
@@ -253,22 +287,28 @@ export async function startChristmasMusic(): Promise<boolean> {
     }
   }
 
+  // Respect any stop() call that happened while resuming, or another start winning the race.
+  if (thisRequest !== startRequestId || isPlaying) {
+    return isPlaying;
+  }
+
   if (ctx.state !== 'running') {
     return false;
   }
 
-  if (isPlaying) return true;
-
   isPlaying = true;
-  schedulePass(ctx, masterGain);
+  notifyListeners();
+  scheduleSinglePass(ctx, masterGain);
   return true;
 }
 
 export function stopChristmasMusic() {
+  startRequestId++;
+  const wasPlaying = isPlaying;
   isPlaying = false;
-  if (loopTimer !== null) {
-    window.clearTimeout(loopTimer);
-    loopTimer = null;
+  if (endTimer !== null) {
+    window.clearTimeout(endTimer);
+    endTimer = null;
   }
   for (const node of activeNodes) {
     try {
@@ -278,6 +318,9 @@ export function stopChristmasMusic() {
     }
   }
   activeNodes = [];
+  if (wasPlaying) {
+    notifyListeners();
+  }
 }
 
 export function isChristmasMusicPlaying(): boolean {

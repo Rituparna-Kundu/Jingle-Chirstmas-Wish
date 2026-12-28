@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { computeResizedDimensions, validateImageFile } from '../imageProcessor';
 import {
   EXPIRY_DATE_ISO,
+  generateCreatorKey,
   generateLinkCode,
+  getOrCreateCreatorKey,
+  hashCreatorKeyHex,
   isGiftExpired,
+  isValidCreatorKey,
   isValidLinkCode,
   sanitizePlainText,
 } from '../security';
@@ -28,7 +32,18 @@ import {
   validateFourCharPassword,
   validateUsername,
 } from '../authRepository';
-import { NOTE_FREQUENCIES, WE_WISH_YOU_MELODY } from '../christmasMusic';
+import {
+  NOTE_FREQUENCIES,
+  WE_WISH_YOU_MELODY,
+  computeMelodyDurationMs,
+} from '../christmasMusic';
+import {
+  fetchCreatorNotifications,
+  fetchGiftTree,
+  markCreatorNotificationsRead,
+  saveGiftTree,
+} from '../giftRepository';
+import { formatCreatorNotificationCopy } from '../wishNotifications';
 import type { DecorationItem } from '../../types';
 
 describe('treeGeometry', () => {
@@ -159,6 +174,118 @@ describe('christmasMusic melody', () => {
     }
     const totalBeats = WE_WISH_YOU_MELODY.reduce((sum, s) => sum + s.beats, 0);
     expect(totalBeats).toBeGreaterThanOrEqual(45);
+    expect(computeMelodyDurationMs()).toBeGreaterThan(15000);
+    expect(computeMelodyDurationMs()).toBeLessThan(45000);
+  });
+});
+
+describe('creator notifications and private creator key', () => {
+  it('generates and validates 256-bit creator keys and hashes them consistently', async () => {
+    const k1 = generateCreatorKey();
+    const k2 = generateCreatorKey();
+    expect(k1).not.toBe(k2);
+    expect(isValidCreatorKey(k1)).toBe(true);
+    expect(isValidCreatorKey('too-short')).toBe(false);
+    expect(isValidCreatorKey('bad/key+chars=1234567890123456')).toBe(false);
+
+    const h1 = await hashCreatorKeyHex(k1);
+    const h1Again = await hashCreatorKeyHex(k1);
+    const h2 = await hashCreatorKeyHex(k2);
+    expect(h1).toMatch(/^[0-9a-f]{64}$/);
+    expect(h1).toBe(h1Again);
+    expect(h1).not.toBe(h2);
+  });
+
+  it('tracks first open once, isolates notifications per creator key, and records reply trees', async () => {
+    const store = new Map<string, string>();
+    const prevStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        get length() {
+          return store.size;
+        },
+        key: (index: number) => Array.from(store.keys())[index] ?? null,
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, val: string) => {
+          store.set(key, val);
+        },
+        removeItem: (key: string) => {
+          store.delete(key);
+        },
+        clear: () => {
+          store.clear();
+        },
+      },
+    });
+
+    try {
+      // Creator A saves a gift
+      const creatorAKey = getOrCreateCreatorKey()!;
+      expect(isValidCreatorKey(creatorAKey)).toBe(true);
+
+      const giftA = await saveGiftTree(
+        {
+          treeStyle: 'classic-pine',
+          decorations: [],
+          boxStyle: 'kraft-berry',
+          senderName: 'Maya',
+          wish: 'শুভ বড়দিন! Merry Christmas!',
+        },
+        null
+      );
+
+      // First open triggers one gift_opened notification
+      await fetchGiftTree(giftA.record.linkCode);
+      // Second open must NOT duplicate it
+      await fetchGiftTree(giftA.record.linkCode);
+
+      const creatorANotifsAfterOpen = await fetchCreatorNotifications();
+      expect(creatorANotifsAfterOpen).toHaveLength(1);
+      expect(creatorANotifsAfterOpen[0].eventType).toBe('gift_opened');
+      expect(creatorANotifsAfterOpen[0].readAt).toBeNull();
+
+      // Switch to Creator B (different browser)
+      store.delete('ctg_creator_key_v1');
+      const creatorBKey = getOrCreateCreatorKey()!;
+      expect(creatorBKey).not.toBe(creatorAKey);
+
+      // Creator B MUST NOT see Creator A's notifications
+      expect(await fetchCreatorNotifications()).toHaveLength(0);
+
+      // Creator B makes and shares a tree back to Creator A
+      await saveGiftTree(
+        {
+          treeStyle: 'snowy-spruce',
+          decorations: [],
+          boxStyle: 'crimson-gold',
+          senderName: 'Ritu',
+          wish: 'Back to you!',
+          parentLinkCode: giftA.record.linkCode,
+        },
+        null
+      );
+
+      // Switch back to Creator A
+      store.set('ctg_creator_key_v1', creatorAKey);
+      const creatorANotifsAfterReply = await fetchCreatorNotifications();
+      expect(creatorANotifsAfterReply).toHaveLength(2);
+      expect(creatorANotifsAfterReply.some((n) => n.eventType === 'tree_reply' && n.actorName === 'Ritu')).toBe(true);
+
+      // Mark read only affects Creator A's unread rows
+      await markCreatorNotificationsRead();
+      const afterRead = await fetchCreatorNotifications();
+      expect(afterRead.every((n) => n.readAt !== null)).toBe(true);
+
+      // Friendly copy helper
+      expect(formatCreatorNotificationCopy('gift_opened', 'Maya').title).toContain('opened');
+      expect(formatCreatorNotificationCopy('tree_reply', 'Ritu').title).toContain('Ritu');
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: prevStorage,
+      });
+    }
   });
 });
 

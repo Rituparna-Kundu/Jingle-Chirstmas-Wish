@@ -58,12 +58,68 @@ alter table public.gift_trees
   add column if not exists opened_count integer not null default 0 check (opened_count >= 0);
 alter table public.gift_trees
   add column if not exists last_opened_at timestamptz null;
+alter table public.gift_trees
+  add column if not exists creator_key_hash text null check (
+    creator_key_hash is null
+    or creator_key_hash ~ '^[0-9a-f]{64}$'
+  );
+alter table public.gift_trees
+  add column if not exists parent_link_code text null check (
+    parent_link_code is null
+    or parent_link_code ~ '^[A-Za-z0-9_-]{16,64}$'
+  );
 
 create index if not exists idx_gift_trees_recipient_created
   on public.gift_trees (recipient_username, created_at desc)
   where recipient_username is not null;
+create index if not exists idx_gift_trees_creator_key_hash
+  on public.gift_trees (creator_key_hash)
+  where creator_key_hash is not null;
+create index if not exists idx_gift_trees_parent_link_code
+  on public.gift_trees (parent_link_code)
+  where parent_link_code is not null;
 create index if not exists idx_gift_trees_expires_at on public.gift_trees (expires_at);
 create index if not exists idx_gift_trees_created_at on public.gift_trees (created_at desc);
+
+-- ----------------------------------------------------------------------------
+-- 1b. Private Creator Notifications (strictly keyed by creator_key_hash)
+-- ----------------------------------------------------------------------------
+create table if not exists public.creator_notifications (
+  id bigint generated always as identity primary key,
+  creator_key_hash text not null check (creator_key_hash ~ '^[0-9a-f]{64}$'),
+  event_type text not null check (event_type in ('gift_opened', 'tree_reply')),
+  gift_link_code text not null check (gift_link_code ~ '^[A-Za-z0-9_-]{16,64}$'),
+  reply_link_code text null check (
+    reply_link_code is null
+    or reply_link_code ~ '^[A-Za-z0-9_-]{16,64}$'
+  ),
+  actor_name text null,
+  created_at timestamptz not null default now(),
+  read_at timestamptz null
+);
+
+create index if not exists idx_creator_notifications_hash_created
+  on public.creator_notifications (creator_key_hash, created_at desc);
+
+-- Guarantee at most one first-open notification per gift link even under concurrency
+create unique index if not exists idx_creator_notifications_first_open
+  on public.creator_notifications (gift_link_code, event_type)
+  where event_type = 'gift_opened';
+
+alter table public.creator_notifications enable row level security;
+revoke all on table public.creator_notifications from public, anon, authenticated;
+
+-- Server-side SHA-256 helper for creator keys (never stores or compares raw keys)
+create or replace function public.hash_creator_key(p_key text)
+returns text
+language sql
+immutable
+set search_path = public, extensions
+as $$
+  select encode(extensions.digest(convert_to(p_key, 'UTF8'), 'sha256'), 'hex');
+$$;
+
+revoke all on function public.hash_creator_key(text) from public, anon, authenticated;
 
 alter table public.gift_trees enable row level security;
 revoke all on table public.gift_trees from public, anon, authenticated;
@@ -280,6 +336,23 @@ begin
     jsonb_build_object('opened_count', v_row.opened_count)
   );
 
+  -- Record a private first-open notification for the gift's creator
+  if v_row.opened_count = 1 and v_row.creator_key_hash is not null then
+    insert into public.creator_notifications (
+      creator_key_hash,
+      event_type,
+      gift_link_code,
+      actor_name
+    )
+    values (
+      v_row.creator_key_hash,
+      'gift_opened',
+      v_row.link_code,
+      v_row.sender_name
+    )
+    on conflict do nothing;
+  end if;
+
   return query
   select
     v_row.link_code,
@@ -296,6 +369,205 @@ $$;
 
 revoke all on function public.get_gift_tree(text) from public;
 grant execute on function public.get_gift_tree(text) to anon, authenticated;
+
+-- Create a gift atomically with optional private creator key & reply parent link
+create or replace function public.create_gift_tree(
+  p_link_code text,
+  p_sender_name text,
+  p_recipient_username text default null,
+  p_tree_style text default 'classic-pine',
+  p_decorations jsonb default '[]'::jsonb,
+  p_box_style text default 'kraft-berry',
+  p_wish text default '',
+  p_photo_path text default null,
+  p_expires_at timestamptz default '2026-12-31T23:59:59Z'::timestamptz,
+  p_creator_key text default null,
+  p_parent_link_code text default null
+)
+returns table (
+  link_code text,
+  created_at timestamptz,
+  expires_at timestamptz
+)
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_creator_hash text := null;
+  v_parent_code text := null;
+  v_parent_creator_hash text := null;
+  v_clean_recipient text := null;
+  v_created_at timestamptz;
+  v_expires_at timestamptz;
+begin
+  if p_link_code is null or p_link_code !~ '^[A-Za-z0-9_-]{16,64}$' then
+    raise exception 'Invalid link code';
+  end if;
+  if p_sender_name is null or char_length(trim(p_sender_name)) not between 1 and 40 then
+    raise exception 'Invalid sender name';
+  end if;
+  if p_wish is null or char_length(trim(p_wish)) not between 1 and 500 then
+    raise exception 'Invalid wish';
+  end if;
+  if p_expires_at <= now() or p_expires_at > '2026-12-31T23:59:59Z'::timestamptz then
+    raise exception 'Invalid expiry timestamp';
+  end if;
+
+  if p_recipient_username is not null and trim(p_recipient_username) <> '' then
+    v_clean_recipient := regexp_replace(lower(trim(p_recipient_username)), '^@+', '');
+    if v_clean_recipient !~ '^[a-z0-9._-]{3,24}$' then
+      raise exception 'Invalid recipient username';
+    end if;
+  end if;
+
+  if p_creator_key is not null and char_length(trim(p_creator_key)) between 24 and 128 then
+    v_creator_hash := public.hash_creator_key(trim(p_creator_key));
+  end if;
+
+  if p_parent_link_code is not null and trim(p_parent_link_code) ~ '^[A-Za-z0-9_-]{16,64}$' then
+    v_parent_code := trim(p_parent_link_code);
+    select g.creator_key_hash into v_parent_creator_hash
+    from public.gift_trees g
+    where g.link_code = v_parent_code
+      and g.expires_at > now();
+  end if;
+
+  insert into public.gift_trees (
+    link_code,
+    sender_name,
+    recipient_username,
+    tree_style,
+    decorations,
+    box_style,
+    wish,
+    photo_path,
+    expires_at,
+    creator_key_hash,
+    parent_link_code
+  )
+  values (
+    p_link_code,
+    trim(p_sender_name),
+    v_clean_recipient,
+    p_tree_style,
+    coalesce(p_decorations, '[]'::jsonb),
+    p_box_style,
+    trim(p_wish),
+    p_photo_path,
+    p_expires_at,
+    v_creator_hash,
+    v_parent_code
+  )
+  returning gift_trees.created_at, gift_trees.expires_at into v_created_at, v_expires_at;
+
+  -- Notify the original creator when a friend makes & shares a tree back
+  -- (skip self-notifications if the same browser replies to its own gift)
+  if v_parent_creator_hash is not null
+     and (v_creator_hash is null or v_parent_creator_hash <> v_creator_hash) then
+    insert into public.creator_notifications (
+      creator_key_hash,
+      event_type,
+      gift_link_code,
+      reply_link_code,
+      actor_name
+    )
+    values (
+      v_parent_creator_hash,
+      'tree_reply',
+      v_parent_code,
+      p_link_code,
+      trim(p_sender_name)
+    );
+  end if;
+
+  return query select p_link_code, v_created_at, v_expires_at;
+end;
+$$;
+
+revoke all on function public.create_gift_tree(
+  text, text, text, text, jsonb, text, text, text, timestamptz, text, text
+) from public;
+grant execute on function public.create_gift_tree(
+  text, text, text, text, jsonb, text, text, text, timestamptz, text, text
+) to anon, authenticated;
+
+-- Fetch notifications belonging strictly to the caller's private creator key
+create or replace function public.get_creator_notifications(p_creator_key text)
+returns table (
+  id bigint,
+  event_type text,
+  gift_link_code text,
+  reply_link_code text,
+  actor_name text,
+  created_at timestamptz,
+  read_at timestamptz
+)
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_hash text;
+begin
+  if p_creator_key is null or char_length(trim(p_creator_key)) not between 24 and 128 then
+    return;
+  end if;
+
+  v_hash := public.hash_creator_key(trim(p_creator_key));
+
+  return query
+  select
+    n.id,
+    n.event_type,
+    n.gift_link_code,
+    n.reply_link_code,
+    n.actor_name,
+    n.created_at,
+    n.read_at
+  from public.creator_notifications n
+  where n.creator_key_hash = v_hash
+  order by n.created_at desc
+  limit 50;
+end;
+$$;
+
+revoke all on function public.get_creator_notifications(text) from public;
+grant execute on function public.get_creator_notifications(text) to anon, authenticated;
+
+-- Mark creator notifications as read (strictly scoped to caller's private key)
+create or replace function public.mark_creator_notifications_read(
+  p_creator_key text,
+  p_ids bigint[] default null
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_hash text;
+  v_count integer;
+begin
+  if p_creator_key is null or char_length(trim(p_creator_key)) not between 24 and 128 then
+    return 0;
+  end if;
+
+  v_hash := public.hash_creator_key(trim(p_creator_key));
+
+  update public.creator_notifications n
+  set read_at = now()
+  where n.creator_key_hash = v_hash
+    and n.read_at is null
+    and (p_ids is null or n.id = any(p_ids));
+
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+
+revoke all on function public.mark_creator_notifications_read(text, bigint[]) from public;
+grant execute on function public.mark_creator_notifications_read(text, bigint[]) to anon, authenticated;
 
 -- Register a new wish inbox account (bcrypt hash, never plaintext)
 create or replace function public.register_wish_account(
